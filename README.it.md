@@ -1,0 +1,88 @@
+# Tabloza UnyCast
+
+[English](README.md) · **Italiano**
+
+Libreria Rust, con binding per Node.js ed Electron, per **trovare i ricevitori sulla rete locale e trasmettere loro media e audio/video dal vivo**: Google Cast, DLNA e AirPlay. Tabloza Companion è il primo host di riferimento. La libreria è agnostica: non conosce Tabloza e non cattura lo schermo; l'host codifica audio e video e la libreria li impacchetta, li serve e controlla il ricevitore.
+
+## Stato (3 dicembre 2026)
+
+| Funzione | Google Cast | DLNA | AirPlay |
+|---|---|---|---|
+| Discovery | ✅ mDNS, verificata | ✅ SSDP | ✅ mDNS |
+| Sonda del ricevitore | ✅ | ✅ | — |
+| Media da URL | ✅ sperimentale (Default Media Receiver) | ✅ sperimentale, hardware da provare | — |
+| **Dal vivo, bassa latenza** | ✅ **Cast Streaming**, ~0,5 s misurati | — | — |
+| Dal vivo, HLS | ✅ ~5 s misurati | da fare | ✅ con app che accettano `/play` (~2 s misurati) |
+| Duplicazione schermo cifrata | — | — | ❌ richiede FairPlay di Apple |
+
+Prove su Sony BRAVIA KD‑65XE8596 (Android TV con Google Cast e un'app server AirPlay). Dettagli, misure e correzioni in [STATUS](docs/STATUS.md); roadmap in [ROADMAP](docs/ROADMAP.md) e [piano di trasmissione](docs/piano-trasmissione.md).
+
+## Come funziona la trasmissione dal vivo
+
+```
+host: cattura → codifica H.264 (Annex B, senza B-frame) + AAC ADTS
+        │ push_video / push_audio
+        ▼
+Stream ─┬─ HLS live su HTTP (solo LAN, percorso casuale) ─► Default Media Receiver, app AirPlay (/play)
+        └─ sessioni Cast Streaming (RTP cifrato AES‑128‑CTR) ─► ricevitore «Chrome Mirroring» integrato
+```
+
+`mirror(endpoint, &stream)` sceglie da solo: su Google Cast prova Cast Streaming e, se il ricevitore lo rifiuta, ripiega su HLS. Lo stesso `Stream` può alimentare più ricevitori insieme. Audio e video si codificano una volta sola: il ricevitore Cast Streaming accetta l'AAC ADTS usato anche dall'HLS.
+
+## Provare
+
+```sh
+cargo run --locked -p cast-cli -- discover --json --protocol all
+cargo run --locked -p cast-cli -- media status 'ENDPOINT_ID' --json
+cargo run --locked -p cast-cli -- stream 'ENDPOINT_ID' video.h264 audio.aac --duration 60 --json
+```
+
+`stream` accetta anche `--live FPS` (legge da named pipe mentre ffmpeg scrive), `--transport auto|streaming|hls`, `--segment-ms`, `--behind` e `--replace` (chiude l'app attiva sul ricevitore, solo dopo il consenso dell'utente). Con `local` al posto dell'ID serve soltanto il flusso HLS. `UNYCAST_DEBUG=1` stampa i messaggi Cast e le richieste HTTP. Come preparare i file di prova: [guida di integrazione](docs/integrazione.md#cli-di-diagnosi).
+
+Compilare la CLI: `cargo build --workspace --release --locked` (eseguibile `target/release/unycast`).
+
+## Integrare
+
+- Rust: [guida di integrazione](docs/integrazione.md) (`discover`, `options`, `play`, `Stream`, `mirror`, `running_apps`).
+- Node.js ed Electron: [pacchetto `@tabloza/unycast`](npm/README.md) (`createStream`, `mirror`, tipi TypeScript), costruito con `npm --prefix npm run artifacts`.
+
+## Struttura
+
+| Crate | Ruolo |
+|---|---|
+| `cast-core` | Modelli, errori, sorgenti media |
+| `cast-discovery` | mDNS (Google Cast, AirPlay) e SSDP (DLNA) |
+| `cast-google` | Canale Cast v2 su TLS, Default Media Receiver, Cast Streaming |
+| `cast-dlna` | AVTransport |
+| `cast-stream` | Muxer MPEG‑TS, playlist HLS live, server HTTP, uscite verso sessioni Cast Streaming |
+| `unycast` | API pubblica |
+| `unycast-node` | Binding Node‑API |
+| `cast-cli` | CLI `unycast` per diagnosi e prove |
+
+## Librerie usate e licenze
+
+Dipendenze dirette (versioni fissate in `Cargo.lock`):
+
+| Libreria | Versione | Licenza | Uso |
+|---|---|---|---|
+| [mdns-sd](https://github.com/keepsimple1/mdns-sd) | 0.22.1 | Apache-2.0 OR MIT | Discovery mDNS |
+| [ureq](https://github.com/algesten/ureq) | 3.1.4 | MIT OR Apache-2.0 | Client HTTP DLNA |
+| [roxmltree](https://github.com/RazrFalcon/roxmltree) | 0.21.1 | MIT OR Apache-2.0 | XML DLNA |
+| [url](https://github.com/servo/rust-url) | 2.5.7 | MIT OR Apache-2.0 | URL e validazione |
+| [rustls](https://github.com/rustls/rustls) | 0.23.47 | Apache-2.0 OR ISC OR MIT | TLS del canale Cast |
+| [ring](https://github.com/briansmith/ring) | 0.17.14 | Apache-2.0 AND ISC | Crittografia di rustls, valori casuali |
+| [prost](https://github.com/tokio-rs/prost) | 0.14.6 | Apache-2.0 | Protobuf Cast v2 |
+| [aes](https://github.com/RustCrypto/block-ciphers) | 0.8.4 | MIT OR Apache-2.0 | Cifratura Cast Streaming |
+| [ctr](https://github.com/RustCrypto/block-modes) | 0.9.2 | MIT OR Apache-2.0 | Modalità CTR |
+| [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | 1.0.228, 1.0.150 | MIT OR Apache-2.0 | Serializzazione |
+| [ctrlc](https://github.com/Detegr/rust-ctrlc) | 3.5.1 | MIT OR Apache-2.0 | Ctrl+C nella CLI |
+| [napi, napi-derive, napi-build](https://github.com/napi-rs/napi-rs) | 3.16.3, 3.7.2, 2.7.0 | MIT | Binding Node‑API |
+| [rcgen](https://github.com/rustls/rcgen) (solo test) | 0.14.10 | MIT OR Apache-2.0 | Certificati dei ricevitori simulati |
+
+Riferimenti di protocollo: la struttura dei frame Cast v2 segue la [definizione Chromium](https://chromium.googlesource.com/chromium/src/+/main/components/media_router/common/providers/cast/channel/proto/cast_channel.proto); Cast Streaming è stato implementato prendendo come riferimento [Open Screen](https://chromium.googlesource.com/openscreen/) (BSD-3-Clause), senza includerne il codice. Muxer MPEG‑TS, playlist HLS e server HTTP sono scritti nel progetto.
+
+Le dipendenze transitive includono anche licenze Unicode-3.0, BSD-3-Clause e ISC: elenco e obblighi in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). Prima di distribuire binari va completato l'inventario SPDX con i testi di licenza e una SBOM.
+
+## Licenza
+
+Licenza MIT proposta per il progetto; resta da confermare il titolare per l'avviso di copyright (vedi [STATUS](docs/STATUS.md)). Il pacchetto npm è marcato `UNLICENSED` finché la scelta non è confermata.

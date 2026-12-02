@@ -9,12 +9,15 @@ pub use cast_discovery::{DiscoveryFailure, DiscoverySnapshot, discover_all as di
 
 mod watch;
 pub use cast_stream::{
-    AccessUnit, Stream, StreamConfig, StreamStats, access_units, adts_frames, adts_sample_rate,
+    AccessUnit, FrameSink, Sinks, Stream, StreamConfig, StreamStats, access_units, adts_frames,
+    adts_sample_rate,
 };
 pub use watch::{DiscoveryWatch, watch};
 
 use serde::Serialize;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use url::{Host, Url};
 
 #[derive(Debug, Serialize)]
@@ -51,11 +54,26 @@ pub fn probe_media(endpoint: &Endpoint) -> Result<(), CastError> {
 }
 
 /// Options for starting a playback or a live stream.
+/// How a live stream reaches a Google Cast receiver.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Transport {
+    /// Cast Streaming when the receiver accepts it, otherwise HLS.
+    #[default]
+    Auto,
+    /// Cast Streaming only (about 0.4 s of delay).
+    Streaming,
+    /// HLS through the Default Media Receiver (a few seconds of delay).
+    Hls,
+}
+
+/// Options for starting a playback or a live stream.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CastOptions {
     /// Stop another app running on the receiver (Google Cast) instead of failing with
     /// `SessionConflict`. Set it only after the user confirmed.
     pub replace_running_app: bool,
+    /// Transport for live streams on Google Cast.
+    pub transport: Transport,
 }
 
 /// Start playback on the exact endpoint selected by the host application.
@@ -115,6 +133,18 @@ pub fn mirror_with(
 ) -> Result<Session, CastError> {
     match backend(endpoint)? {
         Backend::GoogleCast(address) => {
+            if options.transport != Transport::Hls {
+                match mirror_streaming(endpoint, address, stream, options) {
+                    Ok(session) => return Ok(session),
+                    Err(error)
+                        if options.transport == Transport::Auto
+                            && matches!(
+                                error.code,
+                                ErrorCode::ReceiverRejected | ErrorCode::UnsupportedMode
+                            ) => {}
+                    Err(error) => return Err(error),
+                }
+            }
             let url = stream.url_for(address.ip())?;
             let source = MediaSource::live(&url, "application/x-mpegurl")?;
             play_with(endpoint, &source, options)
@@ -147,6 +177,7 @@ impl Session {
         match &self.playback {
             Playback::GoogleCast(playback) => playback.status(),
             Playback::Dlna(playback) => playback.status(),
+            Playback::Streaming(playback) => playback.status(),
         }
     }
 
@@ -154,6 +185,7 @@ impl Session {
         match &mut self.playback {
             Playback::GoogleCast(playback) => playback.stop(),
             Playback::Dlna(playback) => playback.stop(),
+            Playback::Streaming(playback) => playback.stop(),
         }
     }
 }
@@ -161,6 +193,156 @@ impl Session {
 enum Playback {
     GoogleCast(cast_google::Playback),
     Dlna(cast_dlna::Playback),
+    Streaming(StreamingPlayback),
+}
+
+/// A Cast Streaming session fed by a `Stream` through a sink.
+struct StreamingPlayback {
+    mirroring: Arc<Mutex<Option<cast_google::streaming::Mirroring>>>,
+    sinks: Arc<cast_stream::Sinks>,
+    sink: u64,
+    stopped: Option<StopOutcome>,
+}
+
+impl StreamingPlayback {
+    fn status(&self) -> Result<PlaybackState, CastError> {
+        let guard = self.mirroring.lock().map_err(|_| internal())?;
+        Ok(match guard.as_ref() {
+            None => PlaybackState::Idle,
+            Some(mirroring) => match mirroring.last_feedback() {
+                None => PlaybackState::Loading,
+                Some(at) if at.elapsed() < Duration::from_secs(5) => PlaybackState::Playing,
+                Some(_) => PlaybackState::Failed,
+            },
+        })
+    }
+
+    fn stop(&mut self) -> Result<StopOutcome, CastError> {
+        if let Some(outcome) = self.stopped {
+            return Ok(outcome);
+        }
+        self.sinks.remove(self.sink);
+        let mirroring = self.mirroring.lock().map_err(|_| internal())?.take();
+        let outcome = match mirroring {
+            Some(mirroring) => match mirroring.stop() {
+                Ok(()) => StopOutcome::Stopped,
+                // The receiver already closed the app (replaced or stopped from the TV).
+                Err(error) if error.code == ErrorCode::ReceiverRejected => {
+                    StopOutcome::SourceChanged
+                }
+                Err(error) => return Err(error),
+            },
+            None => StopOutcome::AlreadyIdle,
+        };
+        self.stopped = Some(outcome);
+        Ok(outcome)
+    }
+}
+
+/// Forwards stream frames to a Cast Streaming session, starting from a keyframe.
+struct StreamingSink {
+    mirroring: Arc<Mutex<Option<cast_google::streaming::Mirroring>>>,
+    sinks: std::sync::Weak<cast_stream::Sinks>,
+    first_pts: Option<u64>,
+}
+
+impl StreamingSink {
+    fn with<R>(&self, f: impl FnOnce(&mut cast_google::streaming::Mirroring) -> R) -> Option<R> {
+        let mut guard = self.mirroring.lock().ok()?;
+        guard.as_mut().map(f)
+    }
+}
+
+impl cast_stream::FrameSink for StreamingSink {
+    fn video(&mut self, access_unit: &[u8], pts_us: u64, keyframe: bool) -> bool {
+        if self.first_pts.is_none() {
+            if !keyframe {
+                return true;
+            }
+            self.first_pts = Some(pts_us);
+        }
+        let at = Duration::from_micros(pts_us.saturating_sub(self.first_pts.unwrap_or(pts_us)));
+        let wanted = self.with(|m| {
+            let _ = m.send_video(access_unit, at, keyframe);
+            m.take_keyframe_request()
+        });
+        match wanted {
+            None => false,
+            Some(true) => {
+                if let Some(sinks) = self.sinks.upgrade() {
+                    sinks.request_keyframe();
+                }
+                true
+            }
+            Some(false) => true,
+        }
+    }
+
+    fn audio(&mut self, adts_frame: &[u8], pts_us: u64) -> bool {
+        let Some(first) = self.first_pts else {
+            return true; // wait for the first video keyframe
+        };
+        if pts_us < first {
+            return true;
+        }
+        let at = Duration::from_micros(pts_us - first);
+        self.with(|m| {
+            let _ = m.send_audio(adts_frame, at);
+        })
+        .is_some()
+    }
+}
+
+fn mirror_streaming(
+    endpoint: &Endpoint,
+    address: SocketAddr,
+    stream: &Stream,
+    options: CastOptions,
+) -> Result<Session, CastError> {
+    use cast_google::streaming::{AudioOffer, Offer, VideoOffer};
+    let (sample_rate, channels) = stream.audio_format().unwrap_or((48_000, 2));
+    let offer = Offer {
+        video: Some(VideoOffer {
+            codec: "h264",
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            max_bitrate: 8_000_000,
+        }),
+        // ADTS frames as pushed into the stream: the mirroring receiver accepts them as they are.
+        audio: Some(AudioOffer {
+            codec: "aac",
+            sample_rate,
+            channels,
+            bitrate: 128_000,
+        }),
+        target_delay_ms: 400,
+    };
+    let mirroring = cast_google::streaming::start(address, &offer, options.replace_running_app)?;
+    let mirroring = Arc::new(Mutex::new(Some(mirroring)));
+    let sinks = stream.sinks();
+    let sink = sinks.add(Box::new(StreamingSink {
+        mirroring: mirroring.clone(),
+        sinks: Arc::downgrade(&sinks),
+        first_pts: None,
+    }));
+    Ok(Session {
+        endpoint_id: endpoint.id.clone(),
+        protocol: endpoint.protocol,
+        playback: Playback::Streaming(StreamingPlayback {
+            mirroring,
+            sinks,
+            sink,
+            stopped: None,
+        }),
+    })
+}
+
+fn internal() -> CastError {
+    CastError {
+        code: ErrorCode::Internal,
+        message: "Errore interno della sessione.",
+    }
 }
 
 enum Backend<'a> {

@@ -69,3 +69,9 @@ Misure con un orologio sovrimpresso al video dal vivo (Sony BRAVIA KD‑65XE8596
 
 Prova di fattibilità Cast Streaming (`cast_google::streaming`, CLI `cast-streaming`): avvio del ricevitore integrato «Chrome Mirroring» (`0F5096E8`), OFFER/ANSWER sul namespace `webrtc`, RTP cifrato AES‑128‑CTR e sender report RTCP. La BRAVIA ha accettato H.264 720p con ritardo di 400 ms, ha confermato ogni frame (feedback RTCP «CAST») senza perdite in 30 s; immagine fluida confermata a vista. Solo video, senza ritrasmissioni: versione completa in corso.
 
+## Cast Streaming completo
+
+`cast_google::streaming` gestisce video e audio con SSRC, chiavi e numerazione dei frame separati, controllo dell'app attiva prima dell'avvio, reinvio dei pacchetti segnalati persi nel feedback Cast, richiesta di keyframe su perdita d'immagine e stato della sessione dalle conferme del ricevitore. `Stream` alimenta le sessioni attraverso `FrameSink`; `unycast::mirror` sceglie Cast Streaming su Google Cast e ripiega su HLS (`Transport::Auto`), con `Transport::Streaming` e `Transport::Hls` per forzarli. Node: `mirror(…, { transport })` e `takeKeyframeRequest()`. 41 test Rust, formattazione e Clippy puliti su macOS arm64.
+
+Sulla BRAVIA, 3 dicembre 2026: il ricevitore ha accettato H.264 e AAC. L'AAC senza intestazione ADTS fermava il ricevitore dopo circa 7 s; con i frame ADTS, come quelli usati dall'HLS, la riproduzione regge. Orologio dal vivo trasmesso con `mirror` automatico: **circa 0,5 s di ritardo**, nessuna barra di caricamento, audio corretto, nessuna richiesta al server HLS.
+

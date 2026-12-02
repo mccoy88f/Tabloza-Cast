@@ -51,11 +51,58 @@ pub struct StreamStats {
     pub requests: u64,
 }
 
+/// Receives every frame pushed into the stream, besides the HLS output (e.g. a Cast Streaming
+/// session). Called on the host's thread, outside the stream lock.
+pub trait FrameSink: Send {
+    /// One H.264 access unit (Annex B; keyframes carry SPS and PPS). Return false to be removed.
+    fn video(&mut self, access_unit: &[u8], pts_us: u64, keyframe: bool) -> bool;
+    /// One AAC ADTS frame. Return false to be removed.
+    fn audio(&mut self, adts_frame: &[u8], pts_us: u64) -> bool;
+}
+
+/// The sinks attached to a stream, shared with the sessions that own them.
+#[derive(Default)]
+pub struct Sinks {
+    list: Mutex<Vec<(u64, Box<dyn FrameSink>)>>,
+    next: AtomicU64,
+    keyframe_wanted: AtomicBool,
+}
+
+impl Sinks {
+    pub fn add(&self, sink: Box<dyn FrameSink>) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut list) = self.list.lock() {
+            list.push((id, sink));
+        }
+        // A new receiver can only start from a keyframe.
+        self.request_keyframe();
+        id
+    }
+
+    pub fn remove(&self, id: u64) {
+        if let Ok(mut list) = self.list.lock() {
+            list.retain(|(sink, _)| *sink != id);
+        }
+    }
+
+    pub fn request_keyframe(&self) {
+        self.keyframe_wanted.store(true, Ordering::Relaxed);
+    }
+
+    fn each(&self, mut f: impl FnMut(&mut dyn FrameSink) -> bool) {
+        if let Ok(mut list) = self.list.lock() {
+            list.retain_mut(|(_, sink)| f(sink.as_mut()));
+        }
+    }
+}
+
 pub struct Stream {
     shared: Arc<Shared>,
     port: u16,
     token: String,
     server: Mutex<Option<JoinHandle<()>>>,
+    sinks: Arc<Sinks>,
+    audio_format: Mutex<Option<(u32, u32)>>,
 }
 
 pub(crate) struct Shared {
@@ -134,11 +181,29 @@ impl Stream {
             port,
             token,
             server: Mutex::new(Some(handle)),
+            sinks: Arc::new(Sinks::default()),
+            audio_format: Mutex::new(None),
         })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Extra outputs fed with every frame (Cast Streaming sessions).
+    pub fn sinks(&self) -> Arc<Sinks> {
+        self.sinks.clone()
+    }
+
+    /// True once when a receiver needs a keyframe (new session, picture lost): the host should
+    /// make its encoder produce one now.
+    pub fn take_keyframe_request(&self) -> bool {
+        self.sinks.keyframe_wanted.swap(false, Ordering::Relaxed)
+    }
+
+    /// Sample rate and channels of the audio, from the first ADTS header.
+    pub fn audio_format(&self) -> Option<(u32, u32)> {
+        self.audio_format.lock().ok().and_then(|f| *f)
     }
 
     /// Playlist URL as seen from `receiver`: the host address on the route towards it.
@@ -226,6 +291,9 @@ impl Stream {
         );
         state.last_video = Some(pts);
         state.video_frames += 1;
+        drop(state);
+        self.sinks
+            .each(|sink| sink.video(&payload, pts_us, keyframe));
         Ok(())
     }
 
@@ -257,6 +325,21 @@ impl Stream {
         );
         state.last_audio = Some(pts);
         state.audio_frames += frames.len() as u64;
+        drop(state);
+        if let Some(first) = frames.first()
+            && let Ok(mut format) = self.audio_format.lock()
+            && format.is_none()
+        {
+            let channels = u32::from(((first[2] & 0x01) << 2) | (first[3] >> 6));
+            *format = adts_sample_rate(first).map(|rate| (rate, channels.max(1)));
+        }
+        let rate = self
+            .audio_format()
+            .map_or(48_000, |(rate, _)| u64::from(rate));
+        for (n, frame) in frames.iter().enumerate() {
+            let at = pts_us + n as u64 * 1024 * 1_000_000 / rate;
+            self.sinks.each(|sink| sink.audio(frame, at));
+        }
         Ok(())
     }
 

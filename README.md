@@ -1,75 +1,88 @@
 # Tabloza UnyCast
 
-Tabloza UnyCast è una libreria Rust per trovare ricevitori sulla LAN e controllare la riproduzione da un’applicazione. Tabloza Companion è il primo host di riferimento. Il crate `unycast` espone discovery, selezione dell’endpoint e sessioni Google Cast e DLNA. Vedi la [guida di integrazione](docs/integrazione.md).
+**English** · [Italiano](README.it.md)
 
-Per Node.js ed Electron è disponibile il [binding Node‑API con tipi TypeScript](npm/README.md). Il comando `npm --prefix npm run artifacts` prepara e verifica i pacchetti per la piattaforma locale.
+A Rust library, with Node.js and Electron bindings, to **find receivers on the local network and send them media and live audio/video**: Google Cast, DLNA and AirPlay. Tabloza Companion is the first reference host. The library is host-agnostic: it knows nothing about Tabloza and does not capture the screen; the host encodes audio and video, the library packages and serves them and controls the receiver.
 
-## Provare la discovery
+## Status (3 December 2026)
 
-Con Rust e una connessione alla LAN del ricevitore, esegui dalla radice del progetto:
+| Feature | Google Cast | DLNA | AirPlay |
+|---|---|---|---|
+| Discovery | ✅ mDNS, verified | ✅ SSDP | ✅ mDNS |
+| Receiver probe | ✅ | ✅ | — |
+| Media from a URL | ✅ experimental (Default Media Receiver) | ✅ experimental, hardware not tested | — |
+| **Live, low latency** | ✅ **Cast Streaming**, ~0.5 s measured | — | — |
+| Live, HLS | ✅ ~5 s measured | to do | ✅ with apps that accept `/play` (~2 s measured) |
+| Encrypted screen mirroring | — | — | ❌ requires Apple FairPlay |
+
+Tested on a Sony BRAVIA KD‑65XE8596 (Android TV with Google Cast and an AirPlay server app). Details, measurements and fixes in [STATUS](docs/STATUS.md) (Italian); roadmap in [ROADMAP](docs/ROADMAP.md) and the [streaming plan](docs/piano-trasmissione.md).
+
+## How live streaming works
+
+```
+host: capture → encode H.264 (Annex B, no B-frames) + AAC ADTS
+        │ push_video / push_audio
+        ▼
+Stream ─┬─ live HLS over HTTP (LAN only, random path) ─► Default Media Receiver, AirPlay apps (/play)
+        └─ Cast Streaming sessions (AES‑128‑CTR encrypted RTP) ─► built-in «Chrome Mirroring» receiver
+```
+
+`mirror(endpoint, &stream)` picks the transport: on Google Cast it tries Cast Streaming and falls back to HLS if the receiver refuses. One `Stream` can feed several receivers at once. Audio and video are encoded once: the Cast Streaming receiver accepts the same AAC ADTS frames used for HLS.
+
+## Try it
 
 ```sh
 cargo run --locked -p cast-cli -- discover --json --protocol all
+cargo run --locked -p cast-cli -- media status 'ENDPOINT_ID' --json
+cargo run --locked -p cast-cli -- stream 'ENDPOINT_ID' video.h264 audio.aac --duration 60 --json
 ```
 
-Il comando restituisce un oggetto JSON con `devices` ed `errors`. Cerca Google Cast, DLNA e AirPlay in parallelo e riporta gli eventuali errori per protocollo. In Rust, la stessa operazione è disponibile come `unycast::discover(timeout)`.
+`stream` also takes `--live FPS` (reads named pipes while ffmpeg writes them), `--transport auto|streaming|hls`, `--segment-ms`, `--behind` and `--replace` (stops the app running on the receiver; only with the user's consent). Use `local` instead of an ID to serve the HLS stream only. `UNYCAST_DEBUG=1` prints Cast messages and HTTP requests. Preparing test files: [integration guide](docs/integrazione.md#cli-di-diagnosi).
 
-Ogni dispositivo contiene gli `endpoints` che l'app può presentare all'utente. Gli endpoint possono essere raggruppati quando condividono un IP e la corrispondenza è uno a uno. Il raggruppamento vale per lo snapshot corrente. Usa `unycast::options(device, mode)` per conoscere le modalità disponibili nella build e `unycast::probe_media(endpoint)` per verificare il ricevitore selezionato. AirPlay è disponibile nella discovery.
+Build the CLI with `cargo build --workspace --release --locked` (binary `target/release/unycast`).
 
-Per eseguire la sola discovery Google Cast:
+## Integrate
 
-```sh
-cargo run --locked -p cast-cli -- discover --json
-```
+- Rust: [integration guide](docs/integrazione.md) (`discover`, `options`, `play`, `Stream`, `mirror`, `running_apps`).
+- Node.js and Electron: [`@tabloza/unycast` package](npm/README.md) (`createStream`, `mirror`, TypeScript types), built with `npm --prefix npm run artifacts`.
 
-La CLI ascolta per quattro secondi gli annunci mDNS Google Cast e restituisce uno snapshot JSON degli endpoint IPv4. Un array vuoto indica che durante la finestra non sono stati rilevati ricevitori. Le capacità di riproduzione, pagina web, mirroring e audio restano sconosciute fino alla verifica del dispositivo.
+## Layout
 
-Per cercare ricevitori DLNA MediaRenderer via SSDP su IPv4:
+| Crate | Role |
+|---|---|
+| `cast-core` | Models, errors, media sources |
+| `cast-discovery` | mDNS (Google Cast, AirPlay) and SSDP (DLNA) |
+| `cast-google` | Cast v2 channel over TLS, Default Media Receiver, Cast Streaming |
+| `cast-dlna` | AVTransport |
+| `cast-stream` | MPEG‑TS muxer, live HLS playlist, HTTP server, outputs to Cast Streaming sessions |
+| `unycast` | Public API |
+| `unycast-node` | Node‑API binding |
+| `cast-cli` | `unycast` CLI for diagnostics and tests |
 
-```sh
-cargo run --locked -p cast-cli -- discover --json --protocol dlna
-```
+## Libraries and licences
 
-La ricerca SSDP usa l’interfaccia IPv4 predefinita e mostra solo i ricevitori che annunciano un indirizzo HTTP numerico corrispondente al mittente. Lo snapshot contiene l’endpoint annunciato.
+Direct dependencies (versions pinned in `Cargo.lock`):
 
-Per interrogare AVTransport, seleziona un ricevitore e passa il suo campo `description_url`:
+| Library | Version | Licence | Use |
+|---|---|---|---|
+| [mdns-sd](https://github.com/keepsimple1/mdns-sd) | 0.22.1 | Apache-2.0 OR MIT | mDNS discovery |
+| [ureq](https://github.com/algesten/ureq) | 3.1.4 | MIT OR Apache-2.0 | DLNA HTTP client |
+| [roxmltree](https://github.com/RazrFalcon/roxmltree) | 0.21.1 | MIT OR Apache-2.0 | DLNA XML |
+| [url](https://github.com/servo/rust-url) | 2.5.7 | MIT OR Apache-2.0 | URLs and validation |
+| [rustls](https://github.com/rustls/rustls) | 0.23.47 | Apache-2.0 OR ISC OR MIT | TLS for the Cast channel |
+| [ring](https://github.com/briansmith/ring) | 0.17.14 | Apache-2.0 AND ISC | rustls cryptography, random values |
+| [prost](https://github.com/tokio-rs/prost) | 0.14.6 | Apache-2.0 | Cast v2 protobuf |
+| [aes](https://github.com/RustCrypto/block-ciphers) | 0.8.4 | MIT OR Apache-2.0 | Cast Streaming encryption |
+| [ctr](https://github.com/RustCrypto/block-modes) | 0.9.2 | MIT OR Apache-2.0 | CTR mode |
+| [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | 1.0.228, 1.0.150 | MIT OR Apache-2.0 | Serialisation |
+| [ctrlc](https://github.com/Detegr/rust-ctrlc) | 3.5.1 | MIT OR Apache-2.0 | Ctrl+C in the CLI |
+| [napi, napi-derive, napi-build](https://github.com/napi-rs/napi-rs) | 3.16.3, 3.7.2, 2.7.0 | MIT | Node‑API binding |
+| [rcgen](https://github.com/rustls/rcgen) (tests only) | 0.14.10 | MIT OR Apache-2.0 | Certificates for simulated receivers |
 
-```sh
-cargo run --locked -p cast-cli -- dlna probe http://192.168.1.20:8080/description.xml --json
-```
+Protocol references: Cast v2 frames follow the [Chromium definition](https://chromium.googlesource.com/chromium/src/+/main/components/media_router/common/providers/cast/channel/proto/cast_channel.proto); Cast Streaming was implemented using Chromium's [Open Screen](https://chromium.googlesource.com/openscreen/) (BSD-3-Clause) as a reference, without including its code. The MPEG‑TS muxer, HLS playlist and HTTP server are written in this project.
 
-La sonda restituisce stato, esito e velocità dichiarati dal ricevitore. Accetta URL HTTP con IP locale e interroga il servizio AVTransport sullo stesso host e sulla stessa porta del descrittore.
+Transitive dependencies also carry Unicode-3.0, BSD-3-Clause and ISC licences: list and obligations in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). Before distributing binaries, complete the SPDX inventory with licence texts and an SBOM.
 
-### Riproduzione DLNA sperimentale
+## Licence
 
-Su un ricevitore DLNA inattivo, seleziona il descrittore e un URL media di prova raggiungibile dalla TV:
-
-```sh
-unycast dlna play http://192.168.1.20:8080/description.xml 'http://192.168.1.10/test.mp4' --duration 60 --mime video/mp4 --json
-```
-
-Alla scadenza o con Ctrl+C, la CLI restituisce `"stopped"`, `"already-idle"` oppure `"source-changed"`. La durata può essere da 1 a 3600 secondi. Il ricevitore scarica direttamente il media. L’opzione `--mime` è facoltativa e aggiunge metadati DIDL-Lite per tipi audio, video o immagine, ad esempio `video/mp4`.
-
-Il controllo avviene sull’istanza AVTransport condivisa. Usa un ricevitore di prova dedicato e attendi l’esito della CLI anche dopo Ctrl+C. Vedi i [limiti e la procedura di verifica](docs/spikes/003-dlna-avtransport.md#riproduzione-sperimentale).
-
-### Riproduzione da un endpoint selezionato
-
-```sh
-unycast media play 'ENDPOINT_ID' 'https://example.org/demo.mp4' --mime video/mp4 --duration 15 --json
-```
-
-Il comando usa l’ID di un endpoint Google Cast o DLNA ottenuto dalla discovery. Sostituisci l’URL con quello di un file raggiungibile dal ricevitore. I cambi di stato vengono scritti su stderr e l’esito dello stop su stdout.
-
-## Compilare la CLI
-
-```sh
-cargo build --workspace --release --locked
-```
-
-L’eseguibile è `target/release/unycast` su Linux e macOS e `target\release\unycast.exe` su Windows.
-
-Vedi lo [stato delle verifiche](docs/STATUS.md) e la [roadmap](docs/ROADMAP.md).
-
-## Prototipo pagina evento
-
-Il [prototipo Web Cast](docs/spikes/002-evento-web-cast.md) usa un controller Chrome e il Custom Web Receiver Google Cast per aprire la pagina evento demo. La procedura include configurazione, test automatici e verifica manuale su TV.
+MIT is proposed for the project; the copyright holder is still to be confirmed (see [STATUS](docs/STATUS.md)). The npm package is marked `UNLICENSED` until then.

@@ -78,7 +78,11 @@ fn show(endpoint: &Endpoint) -> Result<(), CastError> {
 }
 ```
 
-Il ricevitore parte tre segmenti dietro la diretta (`EXT-X-START`): latenza di circa 6–8 s con i valori predefiniti. Se il ricevitore ha un'altra app attiva, `mirror` restituisce `SessionConflict`; `mirror_with` con `replace_running_app: true` la chiude, da usare solo dopo la conferma dell'utente. Sul ricevitore compare il lettore predefinito di Google: l'interfaccia (avvio, buffering) non è personalizzabile.
+Su Google Cast `mirror` usa **Cast Streaming** (il protocollo di «Trasmetti scheda» di Chrome): avvia il ricevitore integrato «Chrome Mirroring», negozia i flussi e invia RTP cifrato con un ritardo di riproduzione di 400 ms (circa 0,5 s misurati), senza interfaccia del lettore sulla TV. Se il ricevitore rifiuta i formati, ripiega su HLS nel Default Media Receiver (circa 5 s con segmenti da 0,5 s). `CastOptions::transport` forza `Streaming` o `Hls`.
+
+Quando un ricevitore si aggancia o perde un'immagine, `stream.take_keyframe_request()` diventa vero una volta: l'host deve far produrre subito un keyframe al suo encoder. Le sessioni Cast Streaming ricevono i frame da `Stream` attraverso un `FrameSink`; i pacchetti segnalati come persi vengono reinviati da una breve cronologia.
+
+Con l'HLS il ricevitore parte `start_behind` segmenti dietro la diretta (`EXT-X-START`). Valori misurati: segmenti da 0,5 s e `start_behind: 1` danno ~2 s su un'app AirPlay e ~5 s sul Default Media Receiver; i valori predefiniti (2 s, 3) sono i più prudenti. Se il ricevitore ha un'altra app attiva, `mirror` restituisce `SessionConflict`; `mirror_with` con `replace_running_app: true` la chiude, da usare solo dopo la conferma dell'utente.
 
 ## Discovery e disponibilità
 

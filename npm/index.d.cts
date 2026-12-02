@@ -81,8 +81,11 @@ export interface Stream {
   pushAudio(data: Uint8Array, ptsUs: number): void;
   waitReady(options?: { segments?: number; timeoutMs?: number }): Promise<void>;
   stats(): StreamStats;
+  /** True once when a receiver needs a keyframe: make the encoder produce one now. */
+  takeKeyframeRequest(): boolean;
   close(): void;
 }
 
 export function createStream(options?: { segmentMs?: number; window?: number }): Stream;
-export function mirror(endpoint: Endpoint, stream: Stream, options?: { replaceRunningApp?: boolean }): Promise<Session>;
+/** `transport`: 'auto' (Cast Streaming, else HLS), 'streaming' or 'hls'. */
+export function mirror(endpoint: Endpoint, stream: Stream, options?: { replaceRunningApp?: boolean; transport?: 'auto' | 'streaming' | 'hls' }): Promise<Session>;

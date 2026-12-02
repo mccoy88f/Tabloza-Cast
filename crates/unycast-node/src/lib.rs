@@ -148,14 +148,37 @@ impl NodeStream {
         }))
     }
 
+    /// True once when a receiver needs a keyframe: make the encoder produce one now.
+    #[napi(js_name = "takeKeyframeRequest")]
+    pub fn take_keyframe_request(&self) -> bool {
+        self.stream.take_keyframe_request()
+    }
+
     /// Show the stream on the selected receiver (Google Cast).
     #[napi]
-    pub async fn mirror(&self, endpoint: Value, replace_running_app: bool) -> Result<NodeSession> {
+    pub async fn mirror(
+        &self,
+        endpoint: Value,
+        replace_running_app: bool,
+        transport: String,
+    ) -> Result<NodeSession> {
+        let transport = match transport.as_str() {
+            "auto" => unycast::Transport::Auto,
+            "streaming" => unycast::Transport::Streaming,
+            "hls" => unycast::Transport::Hls,
+            _ => {
+                return Err(error(
+                    "UnsupportedMode",
+                    "transport must be auto, streaming or hls",
+                ));
+            }
+        };
         let endpoint = parse_endpoint(endpoint)?;
         let stream = self.stream.clone();
         blocking(move || {
             let options = CastOptions {
                 replace_running_app,
+                transport,
             };
             let session = unycast::mirror_with(&endpoint, &stream, options).map_err(cast_error)?;
             Ok(NodeSession {

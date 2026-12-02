@@ -139,3 +139,50 @@ fn recognises_lan_addresses() {
     assert!(!is_lan("8.8.8.8".parse().unwrap()));
     assert!(!is_lan("::ffff:8.8.8.8".parse().unwrap()));
 }
+
+struct Recorder(std::sync::Arc<std::sync::Mutex<Vec<(char, u64, bool)>>>);
+
+impl FrameSink for Recorder {
+    fn video(&mut self, au: &[u8], pts_us: u64, keyframe: bool) -> bool {
+        // Keyframes reach sinks with SPS and PPS and an access unit delimiter.
+        if keyframe {
+            assert_eq!(es::nal_types(au)[..2], [9, 7]);
+        }
+        self.0.lock().unwrap().push(('v', pts_us, keyframe));
+        true
+    }
+
+    fn audio(&mut self, _frame: &[u8], pts_us: u64) -> bool {
+        self.0.lock().unwrap().push(('a', pts_us, false));
+        self.0.lock().unwrap().len() < 40
+    }
+}
+
+#[test]
+fn feeds_sinks_and_asks_for_a_keyframe_when_one_joins() {
+    let stream = Stream::start(one_second()).unwrap();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    assert!(!stream.take_keyframe_request());
+    let id = stream.sinks().add(Box::new(Recorder(seen.clone())));
+    assert!(stream.take_keyframe_request());
+    assert!(!stream.take_keyframe_request(), "reported once");
+    feed(&stream, 2);
+    let events = seen.lock().unwrap().clone();
+    assert!(events.iter().any(|e| e.0 == 'v' && e.2));
+    assert!(events.iter().any(|e| e.0 == 'a'));
+    assert_eq!(
+        stream.audio_format(),
+        Some((44_100, 2)),
+        "from the test ADTS header"
+    );
+    // The sink asked to leave after 40 events; removing it again is harmless.
+    let count = events.len();
+    feed_more(&stream);
+    assert_eq!(seen.lock().unwrap().len(), count);
+    stream.sinks().remove(id);
+}
+
+fn feed_more(stream: &Stream) {
+    let au = keyframe();
+    stream.push_video(&au, 10_000_000, true).unwrap();
+}

@@ -121,6 +121,9 @@ function createStream({ segmentMs = 2000, window = 8 } = {}) {
     stats() {
       return nativeCall(() => native.stats());
     },
+    takeKeyframeRequest() {
+      return nativeCall(() => native.takeKeyframeRequest());
+    },
     close() {
       return nativeCall(() => native.close());
     },
@@ -129,8 +132,8 @@ function createStream({ segmentMs = 2000, window = 8 } = {}) {
 }
 
 /** Show a live stream on the selected receiver. `replaceRunningApp` only after the user agreed. */
-async function mirror(endpoint, stream, { replaceRunningApp = false } = {}) {
-  const session = await nativeCall(() => stream.native.mirror(endpoint, Boolean(replaceRunningApp)));
+async function mirror(endpoint, stream, { replaceRunningApp = false, transport = 'auto' } = {}) {
+  const session = await nativeCall(() => stream.native.mirror(endpoint, Boolean(replaceRunningApp), String(transport)));
   return wrapSession(session);
 }
 

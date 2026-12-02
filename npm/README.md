@@ -50,7 +50,7 @@ await session.stop();
 stream.close();
 ```
 
-The stream is served over HTTP to LAN addresses only. Expect about 6–8 s of delay. `replaceRunningApp: true` stops another app on the receiver: use it only after the user agreed.
+On Google Cast, `mirror` uses Cast Streaming (the protocol behind Chrome «Cast tab»): about 0.5 s of delay and no player UI on the TV. It falls back to HLS (a few seconds) if the receiver refuses; `transport: 'streaming' | 'hls'` forces one. Poll `stream.takeKeyframeRequest()` and make your encoder emit a keyframe when it returns true. The HLS stream is served over HTTP to LAN addresses only. `replaceRunningApp: true` stops another app on the receiver: use it only after the user agreed.
 
 ## Monitor discovery
 
