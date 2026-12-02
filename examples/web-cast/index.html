@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controller Tabloza Cast</title>
+  <style>
+    body { font: 1.1rem system-ui; max-width: 42rem; margin: 4rem auto; padding: 0 1rem; }
+    button { font: inherit; margin-right: .5rem; }
+  </style>
+</head>
+<body>
+  <h1>Controller Tabloza Cast</h1>
+  <button id="start" disabled>Scegli TV e apri evento</button>
+  <button id="stop" disabled>Termina trasmissione</button>
+  <p id="status" role="status">Caricamento di Google Cast…</p>
+  <script type="module" src="./sender.mjs"></script>
+</body>
+</html>

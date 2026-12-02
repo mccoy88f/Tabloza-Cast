@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tabloza Cast Receiver</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101927; color: #fff; font: 2rem system-ui; }
+    iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  </style>
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+</head>
+<body>
+  <p>In attesa della pagina evento</p>
+  <iframe id="event-screen" title="Pagina evento" sandbox hidden></iframe>
+  <script type="module" src="./receiver.mjs"></script>
+</body>
+</html>

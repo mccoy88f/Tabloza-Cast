@@ -13,3 +13,7 @@ cargo run --locked -p cast-cli -- discover --json
 La CLI ascolta per quattro secondi gli annunci mDNS Google Cast e restituisce uno snapshot JSON degli endpoint IPv4. Un array vuoto indica che durante la finestra non sono stati rilevati ricevitori. Le capacità di riproduzione, pagina web, mirroring e audio restano sconosciute fino alla verifica del dispositivo.
 
 Vedi lo [stato delle verifiche](docs/STATUS.md) e la [roadmap](docs/ROADMAP.md).
+
+## Prototipo pagina evento
+
+Il [prototipo Web Cast](docs/spikes/002-evento-web-cast.md) usa un controller Chrome e il Custom Web Receiver Google Cast per aprire la pagina evento demo. La procedura include configurazione, test automatici e verifica manuale su TV.

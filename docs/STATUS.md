@@ -12,3 +12,9 @@
 Verifica locale su Linux x86_64 con Rust 1.91.1. Formattazione, Clippy, build con lockfile e tre test passati. La CLI ha chiuso correttamente la finestra di ricerca e prodotto un array JSON vuoto nel cloud. La scadenza TTL sulla rete reale e il supporto su Windows, macOS e TV restano da verificare.
 
 Il repository GitHub esistente è `mccoy88f/Tabloza-Cast`. La licenza MIT è proposta e resta da confermare il titolare per l’avviso di copyright.
+
+## Prototipo pagina evento
+
+Il repository contiene un sender Chrome e un Custom Web Receiver con una pagina evento demo isolata. I test del contratto usano un canale simulato. Il percorso su TV e l’arresto di una sessione reale restano `not-tested`, in attesa di App ID, hosting e ricevitore fisico. Electron resta da integrare.
+
+Verificati tre test Rust e cinque test JavaScript, incluso lo stop della sola sessione avviata dal controller simulato.

@@ -20,3 +20,14 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  web-cast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check examples/web-cast/sender.mjs
+      - run: node --check receivers/google-cast/receiver.mjs
+      - run: node --test examples/web-cast/session.test.mjs examples/web-cast/sender.test.mjs
