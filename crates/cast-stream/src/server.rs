@@ -74,7 +74,11 @@ fn serve(mut socket: TcpStream, peer: SocketAddr, shared: &Shared, token: &str) 
         let _ = respond(&mut socket, 405, "text/plain", b"method", false);
         return;
     }
-    let path = path.split('?').next().unwrap_or_default();
+    let (path, query) = path.split_once('?').unwrap_or((path.as_str(), ""));
+    let behind = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("behind="))
+        .and_then(|v| v.parse::<u32>().ok());
     let Some(rest) = path
         .strip_prefix('/')
         .and_then(|p| p.strip_prefix(token))
@@ -84,7 +88,7 @@ fn serve(mut socket: TcpStream, peer: SocketAddr, shared: &Shared, token: &str) 
         return;
     };
     if rest == "live.m3u8" {
-        match shared.playlist() {
+        match shared.playlist(behind) {
             Some(playlist) => {
                 let _ = respond(
                     &mut socket,

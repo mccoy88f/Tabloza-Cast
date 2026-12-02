@@ -84,13 +84,19 @@ Quando un ricevitore si aggancia o perde un'immagine, `stream.take_keyframe_requ
 
 Con l'HLS il ricevitore parte `start_behind` segmenti dietro la diretta (`EXT-X-START`). Valori misurati: segmenti da 0,5 s e `start_behind: 1` danno ~2 s su un'app AirPlay e ~5 s sul Default Media Receiver; i valori predefiniti (2 s, 3) sono i più prudenti. Se il ricevitore ha un'altra app attiva, `mirror` restituisce `SessionConflict`; `mirror_with` con `replace_running_app: true` la chiude, da usare solo dopo la conferma dell'utente.
 
+## AirPlay
+
+`play` e `mirror` funzionano anche sugli endpoint AirPlay che accettano video da URL senza abbinamento (Apple TV meno recenti, app ricevitore come quelle per Android TV). La libreria usa l'API HTTP di AirPlay: `POST /play` con l'URL, `GET /playback-info` per lo stato e `POST /stop`, su una sola connessione tenuta aperta per tutta la riproduzione, perché alcuni ricevitori fermano il video quando il mittente si scollega. Per il live `mirror` passa la playlist HLS con partenza un segmento dietro la diretta: con segmenti da 0,5 s (keyframe ogni 0,5 s) il ritardo misurato è di circa 2 s.
+
+I ricevitori che richiedono l'abbinamento (AirPlay 2, Apple TV recenti) rispondono 403 o 470: la libreria restituisce `ReceiverRejected`. La discovery legge `features` e `pw` dal record TXT e segna come non supportati i ricevitori senza video/HLS o con password. La duplicazione dello schermo AirPlay richiede FairPlay di Apple e non è disponibile.
+
 ## Discovery e disponibilità
 
 | Protocollo | Discovery combinata | Riproduzione tramite UnyCast |
 |---|---|---|
 | Google Cast | mDNS IPv4 | Default Media Receiver, file multimediali HTTP(S). |
 | DLNA | SSDP IPv4 | MediaRenderer con AVTransport e descrittore HTTP su IPv4 locale. |
-| AirPlay | mDNS IPv4 | Nessun provider media o mirroring in questa build. |
+| AirPlay | mDNS IPv4 | Video da URL e HLS live su ricevitori senza abbinamento; nessuna duplicazione dello schermo. |
 
 L'unione degli endpoint per IPv4 condiviso è un'euristica uno a uno valida nello snapshot. Gli endpoint con corrispondenze ambigue rimangono in voci distinte. Tratta gli ID come identificatori opachi e ricontrolla la presenza dell'endpoint prima di iniziare. Per ogni scansione, considera autorevoli le sparizioni solo per i protocolli che hanno risposto senza errori. Il monitor ripete scansioni periodiche. Gli aggiornamenti seguono la frequenza e la durata configurate.
 

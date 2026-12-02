@@ -34,14 +34,29 @@ pub fn options(device: &Device, mode: Mode) -> impl Iterator<Item = CastingOptio
         endpoint,
         mode,
         support: match mode {
+            _ if announced_unsupported(endpoint, mode) => Support::Unsupported,
             Mode::Media if backend(endpoint).is_ok() => Support::Experimental,
-            // Mirror = live stream produced by the host (HLS); Google Cast only for now.
-            Mode::Mirror if matches!(backend(endpoint), Ok(Backend::GoogleCast(_))) => {
+            // Mirror = live stream produced by the host: Cast Streaming or HLS on Google Cast,
+            // HLS on AirPlay receivers that accept video from a URL.
+            Mode::Mirror
+                if matches!(
+                    backend(endpoint),
+                    Ok(Backend::GoogleCast(_) | Backend::AirPlay(_))
+                ) =>
+            {
                 Support::Experimental
             }
             _ => Support::Unsupported,
         },
     })
+}
+
+/// Discovery already knows the receiver cannot do it (e.g. AirPlay with a password).
+fn announced_unsupported(endpoint: &Endpoint, mode: Mode) -> bool {
+    endpoint
+        .capabilities
+        .iter()
+        .any(|capability| capability.mode == mode && capability.support == Support::Unsupported)
 }
 
 /// Check that the selected endpoint responds to the media control protocol.
@@ -50,10 +65,10 @@ pub fn probe_media(endpoint: &Endpoint) -> Result<(), CastError> {
     match backend(endpoint)? {
         Backend::GoogleCast(address) => cast_google::probe(address),
         Backend::Dlna(url) => cast_dlna::probe(url).map(|_| ()),
+        Backend::AirPlay(address) => cast_airplay::probe(address),
     }
 }
 
-/// Options for starting a playback or a live stream.
 /// How a live stream reaches a Google Cast receiver.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Transport {
@@ -98,6 +113,9 @@ pub fn play_with(
             media.url(),
             media.mime_type(),
         )?),
+        Backend::AirPlay(address) => {
+            Playback::AirPlay(cast_airplay::play(address, media.url(), 0.0)?)
+        }
     };
     Ok(Session {
         endpoint_id: endpoint.id.clone(),
@@ -112,7 +130,7 @@ pub use cast_google::RunningApp;
 pub fn running_apps(endpoint: &Endpoint) -> Result<Vec<RunningApp>, CastError> {
     match backend(endpoint)? {
         Backend::GoogleCast(address) => cast_google::running_apps(address),
-        Backend::Dlna(_) => Err(CastError {
+        Backend::Dlna(_) | Backend::AirPlay(_) => Err(CastError {
             code: ErrorCode::UnsupportedMode,
             message: "Disponibile solo per Google Cast.",
         }),
@@ -149,12 +167,22 @@ pub fn mirror_with(
             let source = MediaSource::live(&url, "application/x-mpegurl")?;
             play_with(endpoint, &source, options)
         }
+        // AirPlay receivers fetch the HLS playlist themselves (`POST /play`). They keep up
+        // close to the live edge: one segment behind measured about 2 s with 0.5 s segments.
+        Backend::AirPlay(address) => {
+            let url = stream.url_for_behind(address.ip(), AIRPLAY_START_BEHIND)?;
+            let source = MediaSource::live(&url, "application/x-mpegurl")?;
+            play_with(endpoint, &source, options)
+        }
         Backend::Dlna(_) => Err(CastError {
             code: ErrorCode::UnsupportedMode,
             message: "La trasmissione live su DLNA non è ancora disponibile.",
         }),
     }
 }
+
+/// Segments behind the live edge for AirPlay playlists.
+const AIRPLAY_START_BEHIND: u32 = 1;
 
 /// Handle to one playback. The host can move it to a worker and query or stop it.
 /// Dropping the handle performs no network I/O.
@@ -177,6 +205,7 @@ impl Session {
         match &self.playback {
             Playback::GoogleCast(playback) => playback.status(),
             Playback::Dlna(playback) => playback.status(),
+            Playback::AirPlay(playback) => playback.status(),
             Playback::Streaming(playback) => playback.status(),
         }
     }
@@ -185,6 +214,7 @@ impl Session {
         match &mut self.playback {
             Playback::GoogleCast(playback) => playback.stop(),
             Playback::Dlna(playback) => playback.stop(),
+            Playback::AirPlay(playback) => playback.stop(),
             Playback::Streaming(playback) => playback.stop(),
         }
     }
@@ -193,6 +223,7 @@ impl Session {
 enum Playback {
     GoogleCast(cast_google::Playback),
     Dlna(cast_dlna::Playback),
+    AirPlay(cast_airplay::Playback),
     Streaming(StreamingPlayback),
 }
 
@@ -348,6 +379,7 @@ fn internal() -> CastError {
 enum Backend<'a> {
     GoogleCast(SocketAddr),
     Dlna(&'a str),
+    AirPlay(SocketAddr),
 }
 
 fn backend(endpoint: &Endpoint) -> Result<Backend<'_>, CastError> {
@@ -379,6 +411,8 @@ fn backend(endpoint: &Endpoint) -> Result<Backend<'_>, CastError> {
             }
             Ok(Backend::Dlna(raw))
         }
+        Protocol::AirPlay if local && address.port() != 0 => Ok(Backend::AirPlay(address)),
+        Protocol::AirPlay => Err(invalid()),
         _ => Err(CastError {
             code: ErrorCode::UnsupportedMode,
             message: "Questo protocollo non ha un provider di riproduzione media.",
@@ -402,6 +436,12 @@ mod tests {
 
     #[test]
     fn offers_only_media_adapters_present_in_this_build() {
+        let mut locked = endpoint(Protocol::AirPlay, None);
+        locked.capabilities = vec![Capability {
+            mode: Mode::Media,
+            support: Support::Unsupported,
+            audio: None,
+        }];
         let device = Device {
             id: "receiver".into(),
             name: "Receiver".into(),
@@ -412,28 +452,18 @@ mod tests {
                     Some("http://192.168.1.50:8009/renderer.xml"),
                 ),
                 endpoint(Protocol::AirPlay, None),
+                locked,
             ],
         };
-        assert_eq!(
-            options(&device, Mode::Media)
+        let support = |mode| {
+            options(&device, mode)
                 .map(|option| option.support)
-                .collect::<Vec<_>>(),
-            [
-                Support::Experimental,
-                Support::Experimental,
-                Support::Unsupported
-            ]
-        );
-        assert_eq!(
-            options(&device, Mode::Mirror)
-                .map(|option| option.support)
-                .collect::<Vec<_>>(),
-            [
-                Support::Experimental,
-                Support::Unsupported,
-                Support::Unsupported
-            ]
-        );
+                .collect::<Vec<_>>()
+        };
+        use Support::{Experimental as E, Unsupported as U};
+        // An AirPlay receiver announced as unusable (password, no HLS) stays unsupported.
+        assert_eq!(support(Mode::Media), [E, E, E, U]);
+        assert_eq!(support(Mode::Mirror), [E, U, E, E]);
     }
 
     #[test]

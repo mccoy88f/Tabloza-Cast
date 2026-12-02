@@ -75,3 +75,9 @@ Prova di fattibilità Cast Streaming (`cast_google::streaming`, CLI `cast-stream
 
 Sulla BRAVIA, 3 dicembre 2026: il ricevitore ha accettato H.264 e AAC. L'AAC senza intestazione ADTS fermava il ricevitore dopo circa 7 s; con i frame ADTS, come quelli usati dall'HLS, la riproduzione regge. Orologio dal vivo trasmesso con `mirror` automatico: **circa 0,5 s di ritardo**, nessuna barra di caricamento, audio corretto, nessuna richiesta al server HLS.
 
+## AirPlay nella libreria
+
+Nuovo crate `cast-airplay`: video da URL con l'API HTTP di AirPlay (`POST /play`, `GET /playback-info`, `POST /stop`) su una sola connessione tenuta aperta, sonda, stop idempotente, `ReceiverRejected` per i ricevitori che richiedono l'abbinamento (403/470). La discovery legge `features` e `pw` dal TXT e segna come non supportati i ricevitori senza video/HLS o con password. `unycast::play` e `mirror` funzionano sugli endpoint AirPlay; `mirror` passa la playlist HLS con partenza un segmento dietro la diretta (`?behind=1`, nuovo `Stream::url_for_behind`). Correzione: il server del flusso ascolta su IPv4, perché su Windows un socket IPv6 non accetta client IPv4 (CI Windows di nuovo verde). 46 test Rust.
+
+Prova del 3 dicembre 2026 sull'app «Android AirPlay» della BRAVIA (si presenta come AppleTV3,2, senza password): orologio dal vivo con `mirror`, segmenti da 0,5 s, **circa 2,5 s di ritardo**, audio corretto, stop accettato. La duplicazione dello schermo AirPlay richiede FairPlay e resta esclusa.
+

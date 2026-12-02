@@ -9,10 +9,10 @@ Libreria Rust, con binding per Node.js ed Electron, per **trovare i ricevitori s
 | Funzione | Google Cast | DLNA | AirPlay |
 |---|---|---|---|
 | Discovery | ✅ mDNS, verificata | ✅ SSDP | ✅ mDNS |
-| Sonda del ricevitore | ✅ | ✅ | — |
-| Media da URL | ✅ sperimentale (Default Media Receiver) | ✅ sperimentale, hardware da provare | — |
+| Sonda del ricevitore | ✅ | ✅ | ✅ |
+| Media da URL | ✅ sperimentale (Default Media Receiver) | ✅ sperimentale, hardware da provare | ✅ sperimentale (`POST /play`) |
 | **Dal vivo, bassa latenza** | ✅ **Cast Streaming**, ~0,5 s misurati | — | — |
-| Dal vivo, HLS | ✅ ~5 s misurati | da fare | ✅ con app che accettano `/play` (~2 s misurati) |
+| Dal vivo, HLS | ✅ ~5 s misurati | da fare | ✅ ricevitori che accettano `/play` senza abbinamento (~2 s misurati) |
 | Duplicazione schermo cifrata | — | — | ❌ richiede FairPlay di Apple |
 
 Prove su Sony BRAVIA KD‑65XE8596 (Android TV con Google Cast e un'app server AirPlay). Dettagli, misure e correzioni in [STATUS](docs/STATUS.md); roadmap in [ROADMAP](docs/ROADMAP.md) e [piano di trasmissione](docs/piano-trasmissione.md).
@@ -23,11 +23,11 @@ Prove su Sony BRAVIA KD‑65XE8596 (Android TV con Google Cast e un'app server A
 host: cattura → codifica H.264 (Annex B, senza B-frame) + AAC ADTS
         │ push_video / push_audio
         ▼
-Stream ─┬─ HLS live su HTTP (solo LAN, percorso casuale) ─► Default Media Receiver, app AirPlay (/play)
+Stream ─┬─ HLS live su HTTP (solo LAN, percorso casuale) ─► Default Media Receiver, ricevitori AirPlay (/play)
         └─ sessioni Cast Streaming (RTP cifrato AES‑128‑CTR) ─► ricevitore «Chrome Mirroring» integrato
 ```
 
-`mirror(endpoint, &stream)` sceglie da solo: su Google Cast prova Cast Streaming e, se il ricevitore lo rifiuta, ripiega su HLS. Lo stesso `Stream` può alimentare più ricevitori insieme. Audio e video si codificano una volta sola: il ricevitore Cast Streaming accetta l'AAC ADTS usato anche dall'HLS.
+`mirror(endpoint, &stream)` sceglie da solo: su Google Cast prova Cast Streaming e, se il ricevitore lo rifiuta, ripiega su HLS; su AirPlay passa al ricevitore la playlist HLS, con partenza un segmento dietro la diretta. I ricevitori AirPlay che richiedono l'abbinamento (AirPlay 2, Apple TV recenti) restituiscono `ReceiverRejected`; la discovery segna come non supportati quelli che dichiarano una password o nessun supporto HLS. Lo stesso `Stream` può alimentare più ricevitori insieme. Audio e video si codificano una volta sola: il ricevitore Cast Streaming accetta l'AAC ADTS usato anche dall'HLS.
 
 ## Provare
 
@@ -54,6 +54,7 @@ Compilare la CLI: `cargo build --workspace --release --locked` (eseguibile `targ
 | `cast-discovery` | mDNS (Google Cast, AirPlay) e SSDP (DLNA) |
 | `cast-google` | Canale Cast v2 su TLS, Default Media Receiver, Cast Streaming |
 | `cast-dlna` | AVTransport |
+| `cast-airplay` | Video AirPlay da URL (`/play`, `/playback-info`, `/stop`) |
 | `cast-stream` | Muxer MPEG‑TS, playlist HLS live, server HTTP, uscite verso sessioni Cast Streaming |
 | `unycast` | API pubblica |
 | `unycast-node` | Binding Node‑API |
@@ -82,6 +83,10 @@ Dipendenze dirette (versioni fissate in `Cargo.lock`):
 Riferimenti di protocollo: la struttura dei frame Cast v2 segue la [definizione Chromium](https://chromium.googlesource.com/chromium/src/+/main/components/media_router/common/providers/cast/channel/proto/cast_channel.proto); Cast Streaming è stato implementato prendendo come riferimento [Open Screen](https://chromium.googlesource.com/openscreen/) (BSD-3-Clause), senza includerne il codice. Muxer MPEG‑TS, playlist HLS e server HTTP sono scritti nel progetto.
 
 Le dipendenze transitive includono anche licenze Unicode-3.0, BSD-3-Clause e ISC: elenco e obblighi in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). Prima di distribuire binari va completato l'inventario SPDX con i testi di licenza e una SBOM.
+
+## Marchi
+
+Google Cast, Chromecast e Android TV sono marchi di Google LLC. AirPlay e Apple TV sono marchi di Apple Inc. DLNA è un marchio della Digital Living Network Alliance. Sony e BRAVIA sono marchi di Sony Group Corporation. Tutti gli altri marchi appartengono ai rispettivi proprietari. Tabloza UnyCast è un progetto indipendente, non affiliato, approvato o certificato da nessuno di loro; i marchi sono citati solo per descrivere la compatibilità.
 
 ## Licenza
 

@@ -101,6 +101,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "cast-airplay"
+version = "0.1.0"
+dependencies = [
+ "cast-core",
+ "ring",
+]
+
+[[package]]
 name = "cast-cli"
 version = "0.1.0"
 dependencies = [
@@ -1250,6 +1258,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "unycast"
 version = "0.1.0"
 dependencies = [
+ "cast-airplay",
  "cast-core",
  "cast-discovery",
  "cast-dlna",

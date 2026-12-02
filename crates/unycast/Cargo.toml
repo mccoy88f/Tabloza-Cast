@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+cast-airplay = { path = "../cast-airplay" }
 cast-core = { path = "../cast-core" }
 cast-discovery = { path = "../cast-discovery" }
 cast-dlna = { path = "../cast-dlna" }

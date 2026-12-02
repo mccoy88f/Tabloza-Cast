@@ -126,7 +126,7 @@ fn keeps_only_the_window_and_drops_old_segments() {
     })
     .unwrap();
     feed(&stream, 8);
-    let playlist = stream.shared.playlist().unwrap();
+    let playlist = stream.shared.playlist(None).unwrap();
     assert_eq!(playlist.matches("#EXTINF").count(), 3);
     assert!(stream.shared.segment(0).is_none());
     assert!(stream.shared.segment(6).is_some());
@@ -185,4 +185,36 @@ fn feeds_sinks_and_asks_for_a_keyframe_when_one_joins() {
 fn feed_more(stream: &Stream) {
     let au = keyframe();
     stream.push_video(&au, 10_000_000, true).unwrap();
+}
+
+#[test]
+fn a_receiver_url_can_start_closer_to_the_live_edge() {
+    let stream = Stream::start(one_second()).unwrap();
+    feed(&stream, 5);
+    assert!(
+        stream
+            .shared
+            .playlist(None)
+            .unwrap()
+            .contains("TIME-OFFSET=-3.0")
+    );
+    assert!(
+        stream
+            .shared
+            .playlist(Some(1))
+            .unwrap()
+            .contains("TIME-OFFSET=-1.0")
+    );
+    assert!(
+        stream
+            .shared
+            .playlist(Some(99))
+            .unwrap()
+            .contains("TIME-OFFSET=-3.0"),
+        "out of window"
+    );
+    let url = stream
+        .url_for_behind("127.0.0.1".parse().unwrap(), 1)
+        .unwrap();
+    assert!(url.ends_with("/live.m3u8?behind=1"));
 }

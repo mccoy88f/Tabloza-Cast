@@ -9,10 +9,10 @@ A Rust library, with Node.js and Electron bindings, to **find receivers on the l
 | Feature | Google Cast | DLNA | AirPlay |
 |---|---|---|---|
 | Discovery | ✅ mDNS, verified | ✅ SSDP | ✅ mDNS |
-| Receiver probe | ✅ | ✅ | — |
-| Media from a URL | ✅ experimental (Default Media Receiver) | ✅ experimental, hardware not tested | — |
+| Receiver probe | ✅ | ✅ | ✅ |
+| Media from a URL | ✅ experimental (Default Media Receiver) | ✅ experimental, hardware not tested | ✅ experimental (`POST /play`) |
 | **Live, low latency** | ✅ **Cast Streaming**, ~0.5 s measured | — | — |
-| Live, HLS | ✅ ~5 s measured | to do | ✅ with apps that accept `/play` (~2 s measured) |
+| Live, HLS | ✅ ~5 s measured | to do | ✅ receivers that accept `/play` without pairing (~2 s measured) |
 | Encrypted screen mirroring | — | — | ❌ requires Apple FairPlay |
 
 Tested on a Sony BRAVIA KD‑65XE8596 (Android TV with Google Cast and an AirPlay server app). Details, measurements and fixes in [STATUS](docs/STATUS.md) (Italian); roadmap in [ROADMAP](docs/ROADMAP.md) and the [streaming plan](docs/piano-trasmissione.md).
@@ -23,11 +23,11 @@ Tested on a Sony BRAVIA KD‑65XE8596 (Android TV with Google Cast and an AirPla
 host: capture → encode H.264 (Annex B, no B-frames) + AAC ADTS
         │ push_video / push_audio
         ▼
-Stream ─┬─ live HLS over HTTP (LAN only, random path) ─► Default Media Receiver, AirPlay apps (/play)
+Stream ─┬─ live HLS over HTTP (LAN only, random path) ─► Default Media Receiver, AirPlay receivers (/play)
         └─ Cast Streaming sessions (AES‑128‑CTR encrypted RTP) ─► built-in «Chrome Mirroring» receiver
 ```
 
-`mirror(endpoint, &stream)` picks the transport: on Google Cast it tries Cast Streaming and falls back to HLS if the receiver refuses. One `Stream` can feed several receivers at once. Audio and video are encoded once: the Cast Streaming receiver accepts the same AAC ADTS frames used for HLS.
+`mirror(endpoint, &stream)` picks the transport: on Google Cast it tries Cast Streaming and falls back to HLS if the receiver refuses; on AirPlay it hands the HLS playlist to the receiver, starting one segment behind the live edge. AirPlay receivers that require pairing (AirPlay 2, current Apple TVs) are reported as `ReceiverRejected`; discovery marks receivers that announce a password or no HLS support as unsupported. One `Stream` can feed several receivers at once. Audio and video are encoded once: the Cast Streaming receiver accepts the same AAC ADTS frames used for HLS.
 
 ## Try it
 
@@ -54,6 +54,7 @@ Build the CLI with `cargo build --workspace --release --locked` (binary `target/
 | `cast-discovery` | mDNS (Google Cast, AirPlay) and SSDP (DLNA) |
 | `cast-google` | Cast v2 channel over TLS, Default Media Receiver, Cast Streaming |
 | `cast-dlna` | AVTransport |
+| `cast-airplay` | AirPlay video from a URL (`/play`, `/playback-info`, `/stop`) |
 | `cast-stream` | MPEG‑TS muxer, live HLS playlist, HTTP server, outputs to Cast Streaming sessions |
 | `unycast` | Public API |
 | `unycast-node` | Node‑API binding |
@@ -82,6 +83,10 @@ Direct dependencies (versions pinned in `Cargo.lock`):
 Protocol references: Cast v2 frames follow the [Chromium definition](https://chromium.googlesource.com/chromium/src/+/main/components/media_router/common/providers/cast/channel/proto/cast_channel.proto); Cast Streaming was implemented using Chromium's [Open Screen](https://chromium.googlesource.com/openscreen/) (BSD-3-Clause) as a reference, without including its code. The MPEG‑TS muxer, HLS playlist and HTTP server are written in this project.
 
 Transitive dependencies also carry Unicode-3.0, BSD-3-Clause and ISC licences: list and obligations in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). Before distributing binaries, complete the SPDX inventory with licence texts and an SBOM.
+
+## Trademarks
+
+Google Cast, Chromecast and Android TV are trademarks of Google LLC. AirPlay and Apple TV are trademarks of Apple Inc. DLNA is a trademark of the Digital Living Network Alliance. Sony and BRAVIA are trademarks of Sony Group Corporation. All other trademarks belong to their respective owners. Tabloza UnyCast is an independent project, not affiliated with, endorsed or certified by any of them; trademarks are used only to describe compatibility.
 
 ## Licence
 

@@ -206,6 +206,11 @@ impl Stream {
         self.audio_format.lock().ok().and_then(|f| *f)
     }
 
+    /// Playlist URL for `receiver` with its own start point, in segments behind the live edge.
+    pub fn url_for_behind(&self, receiver: IpAddr, behind: u32) -> Result<String, CastError> {
+        Ok(format!("{}?behind={behind}", self.url_for(receiver)?))
+    }
+
     /// Playlist URL as seen from `receiver`: the host address on the route towards it.
     pub fn url_for(&self, receiver: IpAddr) -> Result<String, CastError> {
         let local = local_address_towards(receiver)?;
@@ -434,13 +439,16 @@ impl State {
 }
 
 impl Shared {
-    pub(crate) fn playlist(&self) -> Option<String> {
+    /// Live playlist; `behind` overrides `config.start_behind` for one receiver's URL.
+    pub(crate) fn playlist(&self, behind: Option<u32>) -> Option<String> {
         let state = self.state.lock().ok()?;
         let first = state.segments.front()?;
         // Start a few segments behind the live edge so the player never runs dry
         // (on a BRAVIA it otherwise sits at the edge and rebuffers at every segment).
-        let start =
-            state.config.segment_target.as_secs_f64() * f64::from(state.config.start_behind);
+        let behind = behind
+            .filter(|&b| (b as usize) < state.config.window)
+            .unwrap_or(state.config.start_behind);
+        let start = state.config.segment_target.as_secs_f64() * f64::from(behind);
         let target = state
             .segments
             .iter()

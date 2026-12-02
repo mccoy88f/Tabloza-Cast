@@ -139,7 +139,7 @@ fn airplay_from_service(service: &ResolvedService) -> Option<Device> {
         .to_ascii_lowercase()
         .strip_suffix(&format!(".{AIRPLAY_SERVICE}"))
         .and_then(|instance| fullname.get(..instance.len()));
-    mdns_device(
+    let mut device = mdns_device(
         Protocol::AirPlay,
         "air-play",
         fullname,
@@ -147,7 +147,40 @@ fn airplay_from_service(service: &ResolvedService) -> Option<Device> {
         service.get_port(),
         service.get_addresses_v4(),
         &[Mode::Media, Mode::Mirror],
-    )
+    )?;
+    // Video from a URL needs the Video (bit 0) and HTTP Live Streams (bit 4) features and no
+    // password. Unknown when the receiver does not announce its features.
+    let usable = airplay_video_support(
+        service.get_property_val_str("features"),
+        service.get_property_val_str("pw"),
+    );
+    for endpoint in &mut device.endpoints {
+        for capability in &mut endpoint.capabilities {
+            capability.support = usable;
+        }
+    }
+    Some(device)
+}
+
+/// Support for AirPlay video from a URL, from the `features` and `pw` TXT records.
+fn airplay_video_support(features: Option<&str>, password: Option<&str>) -> Support {
+    if password.is_some_and(|pw| pw.eq_ignore_ascii_case("true") || pw == "1") {
+        return Support::Unsupported;
+    }
+    let Some(low) = features.and_then(|f| f.split(',').next()).and_then(|f| {
+        u64::from_str_radix(
+            f.trim().trim_start_matches("0x").trim_start_matches("0X"),
+            16,
+        )
+        .ok()
+    }) else {
+        return Support::Unknown;
+    };
+    if low & 0b1 != 0 && low & 0b1_0000 != 0 {
+        Support::Unknown
+    } else {
+        Support::Unsupported
+    }
 }
 
 fn mdns_device(
@@ -205,6 +238,21 @@ fn mdns_device(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_airplay_video_support_from_txt() {
+        use super::airplay_video_support as f;
+        assert_eq!(
+            f(Some("0x5A7FFEF7,0x400"), Some("false")),
+            super::Support::Unknown
+        );
+        assert_eq!(
+            f(Some("0x5A7FFEF7,0x400"), Some("true")),
+            super::Support::Unsupported
+        );
+        assert_eq!(f(Some("0x2"), None), super::Support::Unsupported);
+        assert_eq!(f(None, None), super::Support::Unknown);
+    }
+
     use super::*;
 
     const FULLNAME: &str = "Sala._googlecast._tcp.local.";

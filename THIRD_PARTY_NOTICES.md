@@ -20,3 +20,4 @@ Il protocollo Cast Streaming (OFFER/ANSWER, intestazione RTP Cast, cifratura dei
 
 Fra le dipendenze transitive (`cargo metadata`) compaiono anche licenze diverse da MIT/Apache-2.0 che vanno riportate nella distribuzione dei binari: Unicode-3.0 (componenti ICU usati da `url`), BSD-3-Clause (`subtle`), ISC (`rustls-webpki`, `untrusted`, `libloading`) e MIT OR BSD-3-Clause (`if-addrs`).
 
+Il provider AirPlay (`cast-airplay`) usa solo la libreria standard e `ring` per l'identificativo di sessione; segue l'API HTTP pubblica di AirPlay per i video da URL.

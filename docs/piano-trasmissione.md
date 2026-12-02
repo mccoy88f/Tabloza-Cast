@@ -1,6 +1,6 @@
 # Piano · trasmissione audio/video verso le TV
 
-**Stato** — 3 dicembre 2026: per Google Cast fatti i passi 1, 2, 3, 5, 6, 7 e la **fase 2 (Cast Streaming, ~0,5 s)**; AirPlay `/play` provato con il flusso HLS (~2 s). Restano DLNA live (passo 4), il provider AirPlay nella libreria e l'integrazione in Companion (8). Vedi [STATUS](STATUS.md). Scritto leggendo il codice di `main` (`5883896`).
+**Stato** — 3 dicembre 2026: per Google Cast fatti i passi 1, 2, 3, 5, 6, 7 e la **fase 2 (Cast Streaming, ~0,5 s)**; **fase 3 AirPlay** fatta per i video da URL e l'HLS live (~2,5 s), la duplicazione resta esclusa (FairPlay). Restano DLNA live (passo 4) e l'integrazione in Companion (8). Vedi [STATUS](STATUS.md).
 Completa le voci M2 («server media locale») e M3–M5 («acquisizione dedicata») della
 [roadmap](ROADMAP.md). Primo utilizzatore: Tabloza Companion, che deve mandare lo Schermo
 evento su una TV come fanno Chrome («Trasmetti scheda») e AirPlay.
