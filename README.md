@@ -12,6 +12,22 @@ cargo run --locked -p cast-cli -- discover --json
 
 La CLI ascolta per quattro secondi gli annunci mDNS Google Cast e restituisce uno snapshot JSON degli endpoint IPv4. Un array vuoto indica che durante la finestra non sono stati rilevati ricevitori. Le capacità di riproduzione, pagina web, mirroring e audio restano sconosciute fino alla verifica del dispositivo.
 
+Per cercare ricevitori DLNA MediaRenderer via SSDP su IPv4:
+
+```sh
+cargo run --locked -p cast-cli -- discover --json --protocol dlna
+```
+
+La ricerca SSDP usa l’interfaccia IPv4 predefinita e mostra solo i ricevitori che annunciano un indirizzo HTTP numerico corrispondente al mittente. Lo snapshot contiene l’endpoint annunciato. La riproduzione DLNA richiede ancora l’integrazione AVTransport.
+
+## Compilare la CLI
+
+```sh
+cargo build --workspace --release --locked
+```
+
+L’eseguibile è `target/release/unycast` su Linux e macOS e `target\release\unycast.exe` su Windows.
+
 Vedi lo [stato delle verifiche](docs/STATUS.md) e la [roadmap](docs/ROADMAP.md).
 
 ## Prototipo pagina evento

@@ -1,5 +1,8 @@
 //! Bounded snapshots of Google Cast DNS-SD advertisements.
 
+mod ssdp;
+pub use ssdp::discover_dlna;
+
 use cast_core::{Capability, CastError, Device, Endpoint, ErrorCode, Mode, Protocol, Support};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 use std::collections::BTreeMap;

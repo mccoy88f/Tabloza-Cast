@@ -1,7 +1,9 @@
+use cast_core::{CastError, Device};
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "Uso: unycast discover --json | unycast --help";
+const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna] | unycast --help";
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -11,26 +13,43 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         [command, format] if command == "discover" && format == "--json" => {
-            match cast_discovery::discover_google_cast(Duration::from_secs(4)) {
-                Ok(devices) => match serde_json::to_string_pretty(&devices) {
-                    Ok(json) => {
-                        println!("{json}");
-                        ExitCode::SUCCESS
-                    }
-                    Err(_) => {
-                        eprintln!("Impossibile serializzare i risultati.");
-                        ExitCode::FAILURE
-                    }
-                },
-                Err(error) => {
-                    eprintln!("{:?}: {error}", error.code);
-                    ExitCode::FAILURE
+            print_devices(cast_discovery::discover_google_cast(DISCOVERY_TIMEOUT))
+        }
+        [command, format, option, protocol]
+            if command == "discover" && format == "--json" && option == "--protocol" =>
+        {
+            match protocol.to_str() {
+                Some("google-cast") => {
+                    print_devices(cast_discovery::discover_google_cast(DISCOVERY_TIMEOUT))
                 }
+                Some("dlna") => print_devices(cast_discovery::discover_dlna(DISCOVERY_TIMEOUT)),
+                _ => usage_error(),
             }
         }
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
+        _ => usage_error(),
+    }
+}
+
+fn usage_error() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn print_devices(result: Result<Vec<Device>, CastError>) -> ExitCode {
+    match result {
+        Ok(devices) => match serde_json::to_string_pretty(&devices) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(_) => {
+                eprintln!("Impossibile serializzare i risultati.");
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("{:?}: {error}", error.code);
+            ExitCode::FAILURE
         }
     }
 }

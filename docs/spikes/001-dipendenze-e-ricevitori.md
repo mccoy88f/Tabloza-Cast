@@ -16,3 +16,7 @@ L’inventario delle dipendenze effettivamente risolte è in `Cargo.lock`. Audit
 ## Prove fisiche da eseguire
 
 Per Google Cast e DLNA, usare un ricevitore di ciascun tipo con un URL di prova non protetto, riprodurre dieci minuti e ripetere lo stop della sola sessione di prova. Per AirPlay, registrare distintamente l’esito di pairing, audio, URL video e mirroring. Per ogni prova annotare commit, host e architettura, modello, firmware, rete, durata, audio ed esito. Lo stato iniziale di questi spike è `not-tested`.
+
+## Implementazione SSDP iniziale
+
+La ricerca MediaRenderer usa UDP standard con TTL multicast 1 e legge il mittente con `recv_from`. Questo permette di verificare che l’host IPv4 dichiarato coincida con quello della risposta prima di mostrare l’endpoint. L’implementazione non scarica il descrittore. La prova UDP riproducibile con `cargo test --locked -p cast-discovery` usa un risponditore locale e controlla la deduplicazione. La ricerca multicast e la riproduzione richiedono un test su hardware.

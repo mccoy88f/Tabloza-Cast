@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Core Rust | Iniziale | Modelli di dispositivo, endpoint e capacità, con errori tipizzati per la discovery. |
 | Discovery Google Cast | Implementata, hardware `not-tested` | Snapshot mDNS IPv4 con durata fissa nella CLI, raccolta endpoint e gestione rimozione. Tre test su dati ed eventi simulati. |
-| SSDP / DLNA | Ricognizione | Verifica delle librerie candidate iniziata. |
+| SSDP / DLNA | Discovery IPv4 implementata, hardware `not-tested` | Fixture del parser e prova UDP su loopback. Controllo AVTransport e compatibilità fisica da verificare. |
 | Casting e sessioni | Da implementare | Riproduzione, AirPlay, Electron e pagina evento ancora assenti. |
 
 Verifica locale su Linux x86_64 con Rust 1.91.1. Formattazione, Clippy, build con lockfile e tre test passati. La CLI ha chiuso correttamente la finestra di ricerca e prodotto un array JSON vuoto nel cloud. La scadenza TTL sulla rete reale e il supporto su Windows, macOS e TV restano da verificare.
@@ -18,3 +18,7 @@ Il repository GitHub esistente è `mccoy88f/Tabloza-UnyCast`. La licenza MIT è 
 Il repository contiene un sender Chrome e un Custom Web Receiver con una pagina evento demo isolata. I test del contratto usano un canale simulato. Il percorso su TV e l’arresto di una sessione reale restano `not-tested`, in attesa di App ID, hosting e ricevitore fisico. Electron resta da integrare.
 
 Verificati tre test Rust e cinque test JavaScript, incluso lo stop della sola sessione avviata dal controller simulato.
+
+## Build release e discovery SSDP
+
+Su Linux x86_64 sono passati formattazione, Clippy, sei test Rust e cinque test JavaScript. La build release con lockfile ha prodotto la CLI `unycast`. Lo smoke test mDNS e SSDP ha restituito due array JSON vuoti nell’ambiente cloud. La prova UDP automatica usa un ricevitore simulato su loopback.
