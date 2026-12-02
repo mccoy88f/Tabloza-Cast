@@ -40,3 +40,16 @@ Su macOS arm64, la discovery combinata ha rilevato Google Cast e AirPlay sulla L
 ## Pacchetto npm
 
 Gli archivi locali di `@tabloza/unycast` hanno superato installazione, import ESM e CommonJS, discovery, arresto del monitor e un ciclo DLNA simulato su macOS arm64 e Linux arm64 con glibc e musl. Le dichiarazioni TypeScript sono state compilate in modalità NodeNext con entrambi i formati di modulo. Il pacchetto installato su macOS ha rilevato la BRAVIA e raggiunto il suo servizio Google Cast. Gli altri target e l’esecuzione in Electron restano da verificare. Il pacchetto resta da pubblicare sul registro npm.
+
+## Trasmissione live su Google Cast (fase 1 del piano)
+
+Nuovo crate `cast-stream`: segmenti MPEG‑TS, playlist HLS live e server HTTP limitato alla LAN, dal video H.264 e dall'audio AAC codificati dall'host. `unycast::mirror`, `mirror_with` (sostituzione dell'app attiva su conferma), `running_apps`; nella CLI `stream` (file in loop o `--live` da pipe) e `media status`; in Node `createStream` e `mirror`. 37 test Rust, formattazione e Clippy puliti su macOS arm64.
+
+Prove su Sony BRAVIA KD‑65XE8596, 2 dicembre 2026:
+
+- flusso di prova 1080p30 6 Mbit/s e 720p30 2,5 Mbit/s con AAC 48 kHz: riproduzione per 60 s, stop della sola sessione propria;
+- Schermo evento di Tabloza catturato da una finestra Electron fuori schermo, codificato da ffmpeg in tempo reale e trasmesso con `--live 25` per 60 s: immagine e audio corretti;
+- Node: `createStream`, invio in tempo reale, `mirror` e `stop` dal binding;
+- Spotify attivo sulla TV: `SessionConflict` senza modifiche; con `--replace` l'app viene chiusa.
+
+Correzioni emerse sul campo: avvio delle app e `LOAD` live richiedono più di 5 s su Android TV (attesa portata a 20 s); le risposte del ricevitore indirizzate a tutti i mittenti ora vengono riconosciute; con segmenti da 1 s e senza `EXT-X-START` il lettore restava sul bordo della diretta e mostrava di continuo la barra di caricamento (ora segmenti da 2 s, partenza tre segmenti indietro). Latenza osservata circa 6–8 s. DLNA live e bassa latenza (Cast Streaming) restano da fare.

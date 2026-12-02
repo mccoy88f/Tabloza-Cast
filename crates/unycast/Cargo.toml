@@ -9,5 +9,6 @@ cast-core = { path = "../cast-core" }
 cast-discovery = { path = "../cast-discovery" }
 cast-dlna = { path = "../cast-dlna" }
 cast-google = { path = "../cast-google" }
+cast-stream = { path = "../cast-stream" }
 serde = { version = "=1.0.228", features = ["derive"] }
 url = "=2.5.7"

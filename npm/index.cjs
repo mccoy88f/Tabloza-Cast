@@ -76,6 +76,64 @@ async function play(endpoint, { url, mimeType }) {
   });
 }
 
+function micros(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw codedError('InvalidSource', name + ' must be a non-negative integer number of microseconds');
+  }
+  return value;
+}
+
+function bytes(data) {
+  if (Buffer.isBuffer(data)) return data;
+  if (data instanceof Uint8Array) return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  throw codedError('InvalidSource', 'Media data must be a Buffer or Uint8Array');
+}
+
+function wrapSession(session) {
+  return Object.freeze({
+    endpointId: session.endpointId,
+    protocol: session.protocol,
+    async status() {
+      return nativeCall(() => session.status());
+    },
+    async stop() {
+      return nativeCall(() => session.stop());
+    },
+  });
+}
+
+/**
+ * Live stream on the LAN fed with encoded media: H.264 access units (Annex B, no B-frames)
+ * and AAC-LC ADTS frames, each with its presentation time in microseconds.
+ */
+function createStream({ segmentMs = 2000, window = 8 } = {}) {
+  const native = nativeCall(() => binding.createStream(milliseconds(segmentMs, 10_000, 'segmentMs'), window));
+  return Object.freeze({
+    pushVideo(data, ptsUs, keyframe = false) {
+      return nativeCall(() => native.pushVideo(bytes(data), micros(ptsUs, 'ptsUs'), Boolean(keyframe)));
+    },
+    pushAudio(data, ptsUs) {
+      return nativeCall(() => native.pushAudio(bytes(data), micros(ptsUs, 'ptsUs')));
+    },
+    async waitReady({ segments = 3, timeoutMs = 20_000 } = {}) {
+      return nativeCall(() => native.waitReady(segments, milliseconds(timeoutMs, 120_000, 'timeoutMs')));
+    },
+    stats() {
+      return nativeCall(() => native.stats());
+    },
+    close() {
+      return nativeCall(() => native.close());
+    },
+    native,
+  });
+}
+
+/** Show a live stream on the selected receiver. `replaceRunningApp` only after the user agreed. */
+async function mirror(endpoint, stream, { replaceRunningApp = false } = {}) {
+  const session = await nativeCall(() => stream.native.mirror(endpoint, Boolean(replaceRunningApp)));
+  return wrapSession(session);
+}
+
 function watch({ scanTimeoutMs = 4000, intervalMs = 2000 } = {}) {
   const nativeWatch = nativeCall(() => binding.watch(
     milliseconds(scanTimeoutMs, 30_000, 'scanTimeoutMs'),
@@ -91,4 +149,4 @@ function watch({ scanTimeoutMs = 4000, intervalMs = 2000 } = {}) {
   };
 }
 
-module.exports = { discover, options, probeMedia, play, watch };
+module.exports = { discover, options, probeMedia, play, watch, createStream, mirror };

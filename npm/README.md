@@ -4,7 +4,7 @@ UnyCast discovers media receivers on a local network and exposes controls to the
 
 | Protocol | Discovery | Playback |
 |---|---|---|
-| Google Cast | IPv4 mDNS | Experimental HTTP(S) media via the Default Media Receiver |
+| Google Cast | IPv4 mDNS | Experimental HTTP(S) media and live streams via the Default Media Receiver |
 | DLNA | IPv4 SSDP | Experimental HTTP(S) media via AVTransport |
 | AirPlay | IPv4 mDNS | Discovery only |
 
@@ -30,6 +30,27 @@ async function startSelected(endpoint, mediaUrl) {
 Use `session.status()` to query playback and `session.stop()` to stop it. Retain the session handle until stop completes. Releasing it performs no network I/O. Use a media URL the receiver can fetch directly. A successful probe confirms the control channel. Codec and file support depend on the receiver.
 
 Discovery reports individual provider errors in `snapshot.errors` and keeps the devices found by successful providers. Playback and probe failures reject with `error.code` and `error.message`. Other supported entry points include CommonJS `require('@tabloza/unycast')` and the exported TypeScript types.
+
+## Stream live audio and video
+
+The host encodes; UnyCast packages and serves. Push H.264 access units (Annex B, no B-frames) and AAC ADTS frames with microsecond timestamps, then show the stream on a Google Cast receiver.
+
+```js
+import { createStream, mirror } from '@tabloza/unycast';
+
+const stream = createStream({ segmentMs: 2000, window: 8 });
+// From your encoder (e.g. WebCodecs in Electron):
+stream.pushVideo(accessUnit, ptsUs, isKeyframe);
+stream.pushAudio(adtsFrame, ptsUs);
+
+await stream.waitReady({ segments: 3 });
+const session = await mirror(endpoint, stream, { replaceRunningApp: false });
+// later
+await session.stop();
+stream.close();
+```
+
+The stream is served over HTTP to LAN addresses only. Expect about 6–8 s of delay. `replaceRunningApp: true` stops another app on the receiver: use it only after the user agreed.
 
 ## Monitor discovery
 

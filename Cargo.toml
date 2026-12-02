@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "crates/cast-core", "crates/cast-cli", "crates/cast-discovery", "crates/cast-dlna",
-    "crates/cast-google", "crates/unycast", "crates/unycast-node",
+    "crates/cast-google", "crates/cast-stream", "crates/unycast", "crates/unycast-node",
 ]
 resolver = "3"
 

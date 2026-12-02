@@ -1,0 +1,9 @@
+[package]
+name = "cast-stream"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cast-core = { path = "../cast-core" }
+ring = { version = "=0.17.14", default-features = false }

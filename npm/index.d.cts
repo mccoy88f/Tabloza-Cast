@@ -67,3 +67,22 @@ export function options(device: Device, mode?: Mode): CastingOption[];
 export function probeMedia(endpoint: Endpoint): Promise<void>;
 export function play(endpoint: Endpoint, source: MediaSource): Promise<Session>;
 export function watch(options?: { scanTimeoutMs?: number; intervalMs?: number }): DiscoveryWatch;
+
+export interface StreamStats {
+  videoFrames: number;
+  audioFrames: number;
+  segments: number;
+  requests: number;
+}
+
+/** Live stream served on the LAN, fed with encoded H.264 (Annex B, no B-frames) and AAC ADTS. */
+export interface Stream {
+  pushVideo(data: Uint8Array, ptsUs: number, keyframe?: boolean): void;
+  pushAudio(data: Uint8Array, ptsUs: number): void;
+  waitReady(options?: { segments?: number; timeoutMs?: number }): Promise<void>;
+  stats(): StreamStats;
+  close(): void;
+}
+
+export function createStream(options?: { segmentMs?: number; window?: number }): Stream;
+export function mirror(endpoint: Endpoint, stream: Stream, options?: { replaceRunningApp?: boolean }): Promise<Session>;

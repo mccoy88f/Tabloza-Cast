@@ -17,6 +17,8 @@ pub(super) const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 const CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
 const HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// Launching or stopping an app takes longer on Android TV receivers (measured > 5 s on a BRAVIA).
+pub(super) const APP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_FRAME: usize = 64 * 1024;
 
 #[derive(Message)]
@@ -102,13 +104,24 @@ impl Channel {
         &mut self,
         namespace: &str,
         destination: &str,
+        payload: Value,
+        response_type: &str,
+    ) -> Result<T, CastError> {
+        self.request_within(namespace, destination, payload, response_type, TIMEOUT)
+    }
+
+    pub(super) fn request_within<T: DeserializeOwned>(
+        &mut self,
+        namespace: &str,
+        destination: &str,
         mut payload: Value,
         response_type: &str,
+        timeout: Duration,
     ) -> Result<T, CastError> {
         let request_id = self.next_request;
         self.next_request += 1;
         payload["requestId"] = json!(request_id);
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = Instant::now() + timeout;
         self.send(namespace, destination, payload, deadline)?;
         loop {
             let frame = self.read_frame(deadline)?;
@@ -124,6 +137,7 @@ impl Channel {
             let Ok(body) = serde_json::from_str::<Value>(&payload) else {
                 continue;
             };
+            debug("<-", &frame.namespace, &payload);
             if frame.namespace == HEARTBEAT && body["type"] == "PING" {
                 self.send(HEARTBEAT, &frame.source, json!({"type": "PONG"}), deadline)?;
             }
@@ -133,10 +147,8 @@ impl Channel {
             if frame.namespace == CONNECTION && body["type"] == "CLOSE" {
                 return Err(rejected());
             }
-            if frame.namespace == namespace
-                && frame.destination == self.sender
-                && body["requestId"] == request_id
-            {
+            // Receivers may answer to every sender ("*") while echoing our request id.
+            if frame.namespace == namespace && body["requestId"] == request_id {
                 if body["type"] != response_type {
                     return Err(rejected());
                 }
@@ -152,6 +164,7 @@ impl Channel {
         payload: Value,
         deadline: Instant,
     ) -> Result<(), CastError> {
+        debug("->", namespace, &payload.to_string());
         let frame = Frame {
             version: 0,
             source: self.sender.clone(),
@@ -212,6 +225,17 @@ impl Channel {
 
 #[cfg(test)]
 mod tests;
+
+/// Message trace on stderr when `UNYCAST_DEBUG` is set (diagnostics on real receivers).
+fn debug(direction: &str, namespace: &str, payload: &str) {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if *ENABLED.get_or_init(|| std::env::var_os("UNYCAST_DEBUG").is_some())
+        && !namespace.ends_with("heartbeat")
+    {
+        let short: String = payload.chars().take(600).collect();
+        eprintln!("[cast] {direction} {namespace} {short}");
+    }
+}
 
 fn local_ip(ip: IpAddr) -> bool {
     match ip {

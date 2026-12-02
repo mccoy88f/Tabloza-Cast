@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
 mod media;
-pub use media::{MediaSource, PlaybackState, StopOutcome};
+pub use media::{MediaSource, PlaybackState, StopOutcome, StreamKind};
 #[doc(hidden)]
 pub use media::{parse_media_url, valid_media_mime};
 

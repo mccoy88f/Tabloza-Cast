@@ -2,8 +2,8 @@
 
 mod channel;
 
-use cast_core::{CastError, ErrorCode, MediaSource, PlaybackState, StopOutcome};
-use channel::{Channel, MEDIA, PLATFORM, RECEIVER, rejected};
+use cast_core::{CastError, ErrorCode, MediaSource, PlaybackState, StopOutcome, StreamKind};
+use channel::{APP_TIMEOUT, Channel, MEDIA, PLATFORM, RECEIVER, rejected};
 use serde::Deserialize;
 use serde_json::json;
 use std::net::SocketAddr;
@@ -16,21 +16,73 @@ pub fn probe(address: SocketAddr) -> Result<(), CastError> {
     receiver_status(&mut Channel::open(address)?).map(|_| ())
 }
 
+/// An application running on a receiver, for diagnostics and to explain a session conflict.
+#[derive(Debug, serde::Serialize)]
+pub struct RunningApp {
+    pub app_id: String,
+    pub name: Option<String>,
+    pub idle_screen: bool,
+}
+
+/// List the applications the receiver reports as running.
+pub fn running_apps(address: SocketAddr) -> Result<Vec<RunningApp>, CastError> {
+    let status = receiver_status(&mut Channel::open(address)?)?;
+    Ok(status
+        .applications
+        .into_iter()
+        .map(|app| RunningApp {
+            app_id: app.id,
+            name: app.display_name,
+            idle_screen: app.is_idle_screen,
+        })
+        .collect())
+}
+
 /// Load media on the selected receiver. An active app or media session is preserved.
 pub fn play(address: SocketAddr, media: &MediaSource) -> Result<Playback, CastError> {
+    play_with(address, media, false)
+}
+
+/// Like `play`; with `replace_running_app` another running app (e.g. a music app) is stopped
+/// first. Use it only after the user confirmed the replacement.
+pub fn play_with(
+    address: SocketAddr,
+    media: &MediaSource,
+    replace_running_app: bool,
+) -> Result<Playback, CastError> {
     let mut channel = Channel::open(address)?;
-    let status = receiver_status(&mut channel)?;
+    let mut status = receiver_status(&mut channel)?;
     if status.other_active_app() {
-        return Err(busy());
+        if !replace_running_app {
+            return Err(busy());
+        }
+        for app in status
+            .applications
+            .iter()
+            .filter(|app| app.is_other_active())
+        {
+            let _: ReceiverReply = channel.request_within(
+                RECEIVER,
+                PLATFORM,
+                json!({"type": "STOP", "sessionId": app.session_id}),
+                "RECEIVER_STATUS",
+                APP_TIMEOUT,
+            )?;
+        }
+        status = receiver_status(&mut channel)?;
+        if status.other_active_app() {
+            return Err(busy());
+        }
     }
     let app = if let Some(app) = status.media_app() {
         app.clone()
     } else {
-        let reply: ReceiverReply = channel.request(
+        let reply: ReceiverReply = channel.request_within(
             RECEIVER,
             PLATFORM,
             json!({"type": "LAUNCH", "appId": DEFAULT_MEDIA_RECEIVER}),
             "RECEIVER_STATUS",
+            APP_TIMEOUT,
         )?;
         reply
             .status
@@ -40,13 +92,27 @@ pub fn play(address: SocketAddr, media: &MediaSource) -> Result<Playback, CastEr
             .ok_or_else(rejected)?
     };
     channel.connect(&app.transport_id)?;
-    if media_status(&mut channel, &app)?
+    let active: Vec<i64> = media_status(&mut channel, &app)?
         .iter()
-        .any(MediaStatus::active)
-    {
-        return Err(busy());
+        .filter(|status| status.active())
+        .map(|status| status.media_session_id)
+        .collect();
+    if !active.is_empty() {
+        if !replace_running_app {
+            return Err(busy());
+        }
+        // The default receiver is playing something else (or a stale stream): stop it first.
+        for media_session_id in active {
+            let _: MediaReply = channel.request(
+                MEDIA,
+                &app.transport_id,
+                json!({"type": "STOP", "mediaSessionId": media_session_id}),
+                "MEDIA_STATUS",
+            )?;
+        }
     }
-    let reply: MediaReply = channel.request(
+    // A live HLS LOAD is answered only after the receiver fetched the playlist and segments.
+    let reply: MediaReply = channel.request_within(
         MEDIA,
         &app.transport_id,
         json!({
@@ -56,10 +122,14 @@ pub fn play(address: SocketAddr, media: &MediaSource) -> Result<Playback, CastEr
             "media": {
                 "contentId": media.url(),
                 "contentType": media.mime_type(),
-                "streamType": "BUFFERED"
+                "streamType": match media.kind() {
+                    StreamKind::Buffered => "BUFFERED",
+                    StreamKind::Live => "LIVE",
+                }
             }
         }),
         "MEDIA_STATUS",
+        APP_TIMEOUT,
     )?;
     let status = reply
         .status
@@ -251,9 +321,13 @@ impl ReceiverStatus {
     }
 
     fn other_active_app(&self) -> bool {
-        self.applications.iter().any(|app| {
-            !app.is_idle_screen && app.id != DEFAULT_MEDIA_RECEIVER && app.id != BACKDROP
-        })
+        self.applications.iter().any(App::is_other_active)
+    }
+}
+
+impl App {
+    fn is_other_active(&self) -> bool {
+        !self.is_idle_screen && self.id != DEFAULT_MEDIA_RECEIVER && self.id != BACKDROP
     }
 }
 
@@ -266,6 +340,8 @@ struct App {
     transport_id: String,
     #[serde(default)]
     is_idle_screen: bool,
+    #[serde(default)]
+    display_name: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna|airplay|all]\n     unycast media probe ENDPOINT_ID --json\n     unycast media play ENDPOINT_ID URL_MEDIA --mime TIPO --duration SECONDI --json\n     unycast dlna probe URL --json\n     unycast dlna play URL_DESCRITTORE URL_MEDIA --duration SECONDI [--mime TIPO] --json\n     unycast --help";
+const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna|airplay|all]\n     unycast media probe ENDPOINT_ID --json\n     unycast media play ENDPOINT_ID URL_MEDIA --mime TIPO --duration SECONDI --json\n     unycast dlna probe URL --json\n     unycast dlna play URL_DESCRITTORE URL_MEDIA --duration SECONDI [--mime TIPO] --json\n     unycast stream ENDPOINT_ID|local FILE_H264 FILE_AAC --duration SECONDI [--replace] [--live FPS] --json\n     unycast --help";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn main() -> ExitCode {
@@ -97,8 +97,294 @@ fn main() -> ExitCode {
             }
             _ => usage_error(),
         },
+        [media, status, id, format]
+            if media == "media" && status == "status" && format == "--json" =>
+        {
+            match id.to_str() {
+                Some(id) => print_json(
+                    find_endpoint(id).and_then(|endpoint| unycast::running_apps(&endpoint)),
+                ),
+                None => usage_error(),
+            }
+        }
+        [command, id, h264, aac, duration_flag, duration, rest @ ..]
+            if command == "stream" && duration_flag == "--duration" =>
+        {
+            // Optional flags in any order before --json: --replace, --live FPS.
+            let Some((format, flags)) = rest.split_last() else {
+                return usage_error();
+            };
+            if format != "--json" {
+                return usage_error();
+            }
+            let (mut replace, mut live) = (false, None);
+            let mut flags = flags.iter();
+            while let Some(flag) = flags.next() {
+                if flag == "--replace" {
+                    replace = true;
+                } else if flag == "--live" {
+                    match flags
+                        .next()
+                        .and_then(|f| f.to_str())
+                        .and_then(|f| f.parse::<u64>().ok())
+                    {
+                        Some(fps) if (1..=60).contains(&fps) => live = Some(fps),
+                        _ => return usage_error(),
+                    }
+                } else {
+                    return usage_error();
+                }
+            }
+            match (id.to_str(), parse_duration(duration)) {
+                (Some(id), Some(duration)) => print_json(stream_files(
+                    id,
+                    h264.as_ref(),
+                    aac.as_ref(),
+                    duration,
+                    replace,
+                    live,
+                )),
+                _ => usage_error(),
+            }
+        }
         _ => usage_error(),
     }
+}
+
+/// Frames per second of the H.264 test file (one access unit per frame).
+const STREAM_FPS: u64 = 30;
+
+/// Push an H.264 Annex B file (with access unit delimiters) and an AAC ADTS file in real time,
+/// looping both, and show the live stream on a receiver ("local" only serves it).
+fn stream_files(
+    id: &str,
+    h264: &std::path::Path,
+    aac: &std::path::Path,
+    duration: Duration,
+    replace: bool,
+    live: Option<u64>,
+) -> Result<serde_json::Value, CastError> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if let Some(fps) = live {
+        return stream_live(id, h264, aac, duration, replace, fps);
+    }
+    let read = |path: &std::path::Path| {
+        std::fs::read(path).map_err(|_| CastError {
+            code: ErrorCode::InvalidSource,
+            message: "Impossibile leggere il file del flusso.",
+        })
+    };
+    let video = read(h264)?;
+    let audio = read(aac)?;
+    let units: Vec<(Vec<u8>, bool)> = unycast::access_units(&video)
+        .into_iter()
+        .map(|u| (u.data.to_vec(), u.keyframe))
+        .collect();
+    if units.first().is_none_or(|(_, key)| !key) {
+        return Err(CastError {
+            code: ErrorCode::InvalidSource,
+            message: "Il file H.264 deve iniziare con un keyframe e avere i delimitatori (aud=1).",
+        });
+    }
+    let frames: Vec<Vec<u8>> = unycast::adts_frames(&audio)
+        .ok_or(CastError {
+            code: ErrorCode::InvalidSource,
+            message: "Il file audio deve essere AAC ADTS.",
+        })?
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect();
+    let rate = frames
+        .first()
+        .and_then(|f| unycast::adts_sample_rate(f))
+        .unwrap_or(48_000);
+
+    let signal = interrupt_signal()?;
+    let stream = Arc::new(unycast::Stream::start(unycast::StreamConfig::default())?);
+    let stop = Arc::new(AtomicBool::new(false));
+    let feeder = {
+        let (stream, stop) = (stream.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let (mut v, mut a) = (0u64, 0u64);
+            while !stop.load(Ordering::Relaxed) {
+                let video_pts = v * 1_000_000 / STREAM_FPS;
+                let audio_pts = a * 1024 * 1_000_000 / u64::from(rate);
+                let next = video_pts.min(audio_pts);
+                let due = start + Duration::from_micros(next);
+                if let Some(wait) = due.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(wait);
+                }
+                if video_pts <= audio_pts {
+                    let (data, key) = &units[(v as usize) % units.len()];
+                    let _ = stream.push_video(data, video_pts, *key);
+                    v += 1;
+                } else {
+                    let _ = stream.push_audio(&frames[(a as usize) % frames.len()], audio_pts);
+                    a += 1;
+                }
+            }
+        })
+    };
+    let result = (|| {
+        stream.wait_ready(3, Duration::from_secs(20))?;
+        let started = Instant::now();
+        if id == "local" {
+            let url = stream.url_for("127.0.0.1".parse().expect("loopback"))?;
+            eprintln!("Flusso pronto: {url}");
+            let _ = signal.recv_timeout(duration);
+            return Ok(serde_json::json!({"url": url, "seconds": started.elapsed().as_secs()}));
+        }
+        let endpoint = find_endpoint(id)?;
+        let options = unycast::CastOptions {
+            replace_running_app: replace,
+        };
+        let mut session = unycast::mirror_with(&endpoint, &stream, options)?;
+        eprintln!("Trasmissione avviata su {}", endpoint.address);
+        let deadline = Instant::now() + duration;
+        let mut last = None;
+        while Instant::now() < deadline {
+            if let Ok(status) = session.status()
+                && last != Some(status)
+            {
+                eprintln!(
+                    "Stato: {}",
+                    serde_json::to_value(status)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default()
+                );
+                last = Some(status);
+            }
+            if signal.recv_timeout(Duration::from_secs(2)).is_ok() {
+                break;
+            }
+        }
+        let outcome = session.stop()?;
+        Ok(serde_json::json!({"outcome": outcome, "seconds": started.elapsed().as_secs()}))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = feeder.join();
+    let stats = stream.stats();
+    if result.is_err() {
+        eprintln!(
+            "Richieste ricevute dal server del flusso: {}",
+            stats.requests
+        );
+    }
+    stream.close();
+    result.map(|mut value| {
+        value["stats"] = serde_json::json!({"videoFrames": stats.video_frames, "audioFrames": stats.audio_frames, "segments": stats.segments, "requests": stats.requests});
+        value
+    })
+}
+
+/// Live input: H.264 Annex B (with delimiters) and AAC ADTS read as an encoder writes them,
+/// e.g. two named pipes fed by ffmpeg. Video times come from the frame rate, audio from samples.
+fn stream_live(
+    id: &str,
+    h264: &std::path::Path,
+    aac: &std::path::Path,
+    duration: Duration,
+    replace: bool,
+    fps: u64,
+) -> Result<serde_json::Value, CastError> {
+    use std::io::Read;
+    use std::sync::Arc;
+    let signal = interrupt_signal()?;
+    let stream = Arc::new(unycast::Stream::start(unycast::StreamConfig::default())?);
+    let video_reader = {
+        let (stream, path) = (stream.clone(), h264.to_owned());
+        std::thread::spawn(move || {
+            let Ok(mut file) = std::fs::File::open(path) else {
+                return;
+            };
+            let (mut buffer, mut chunk, mut frame) = (Vec::new(), vec![0u8; 256 * 1024], 0u64);
+            loop {
+                let Ok(read) = file.read(&mut chunk) else {
+                    break;
+                };
+                if read == 0 {
+                    break;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                // Emit every complete access unit (from one delimiter to the next).
+                let units = unycast::access_units(&buffer);
+                if units.len() < 2 {
+                    continue;
+                }
+                let complete = units.len() - 1;
+                let consumed = units[complete].data.as_ptr() as usize - buffer.as_ptr() as usize;
+                let ready: Vec<(Vec<u8>, bool)> = units[..complete]
+                    .iter()
+                    .map(|u| (u.data.to_vec(), u.keyframe))
+                    .collect();
+                buffer.drain(..consumed);
+                for (data, key) in ready {
+                    let _ = stream.push_video(&data, frame * 1_000_000 / fps, key);
+                    frame += 1;
+                }
+            }
+        })
+    };
+    let audio_reader = {
+        let (stream, path) = (stream.clone(), aac.to_owned());
+        std::thread::spawn(move || {
+            let Ok(mut file) = std::fs::File::open(path) else {
+                return;
+            };
+            let (mut buffer, mut chunk, mut samples) = (Vec::new(), vec![0u8; 16 * 1024], 0u64);
+            loop {
+                let Ok(read) = file.read(&mut chunk) else {
+                    break;
+                };
+                if read == 0 {
+                    break;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                // Take whole ADTS frames from the front.
+                let mut used = 0;
+                while buffer.len() - used >= 7 {
+                    let header = &buffer[used..];
+                    let length = (usize::from(header[3] & 0x03) << 11)
+                        | (usize::from(header[4]) << 3)
+                        | usize::from(header[5] >> 5);
+                    if length < 7 || buffer.len() - used < length {
+                        break;
+                    }
+                    let frame = &buffer[used..used + length];
+                    let rate = u64::from(unycast::adts_sample_rate(frame).unwrap_or(48_000));
+                    let _ = stream.push_audio(frame, samples * 1_000_000 / rate + 1);
+                    samples += 1024;
+                    used += length;
+                }
+                buffer.drain(..used);
+            }
+        })
+    };
+    let result = (|| {
+        stream.wait_ready(3, Duration::from_secs(30))?;
+        let started = Instant::now();
+        let endpoint = find_endpoint(id)?;
+        let options = unycast::CastOptions {
+            replace_running_app: replace,
+        };
+        let mut session = unycast::mirror_with(&endpoint, &stream, options)?;
+        eprintln!("Trasmissione live avviata su {}", endpoint.address);
+        let _ = signal.recv_timeout(duration);
+        let outcome = session.stop()?;
+        Ok(serde_json::json!({"outcome": outcome, "seconds": started.elapsed().as_secs()}))
+    })();
+    let stats = stream.stats();
+    stream.close();
+    // Readers end when the encoder closes the pipes.
+    drop(video_reader);
+    drop(audio_reader);
+    result.map(|mut value| {
+        value["stats"] = serde_json::json!({"videoFrames": stats.video_frames, "audioFrames": stats.audio_frames, "segments": stats.segments, "requests": stats.requests});
+        value
+    })
 }
 
 fn run_play(descriptor: &OsStr, media: &OsStr, duration: &OsStr, mime: Option<&str>) -> ExitCode {

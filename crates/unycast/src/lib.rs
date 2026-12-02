@@ -3,11 +3,14 @@
 
 pub use cast_core::{
     Capability, CastError, Device, Endpoint, ErrorCode, MediaSource, Mode, PlaybackState, Protocol,
-    StopOutcome, Support,
+    StopOutcome, StreamKind, Support,
 };
 pub use cast_discovery::{DiscoveryFailure, DiscoverySnapshot, discover_all as discover};
 
 mod watch;
+pub use cast_stream::{
+    AccessUnit, Stream, StreamConfig, StreamStats, access_units, adts_frames, adts_sample_rate,
+};
 pub use watch::{DiscoveryWatch, watch};
 
 use serde::Serialize;
@@ -27,10 +30,13 @@ pub fn options(device: &Device, mode: Mode) -> impl Iterator<Item = CastingOptio
     device.endpoints.iter().map(move |endpoint| CastingOption {
         endpoint,
         mode,
-        support: if mode == Mode::Media && backend(endpoint).is_ok() {
-            Support::Experimental
-        } else {
-            Support::Unsupported
+        support: match mode {
+            Mode::Media if backend(endpoint).is_ok() => Support::Experimental,
+            // Mirror = live stream produced by the host (HLS); Google Cast only for now.
+            Mode::Mirror if matches!(backend(endpoint), Ok(Backend::GoogleCast(_))) => {
+                Support::Experimental
+            }
+            _ => Support::Unsupported,
         },
     })
 }
@@ -44,10 +50,31 @@ pub fn probe_media(endpoint: &Endpoint) -> Result<(), CastError> {
     }
 }
 
+/// Options for starting a playback or a live stream.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CastOptions {
+    /// Stop another app running on the receiver (Google Cast) instead of failing with
+    /// `SessionConflict`. Set it only after the user confirmed.
+    pub replace_running_app: bool,
+}
+
 /// Start playback on the exact endpoint selected by the host application.
 pub fn play(endpoint: &Endpoint, media: &MediaSource) -> Result<Session, CastError> {
+    play_with(endpoint, media, CastOptions::default())
+}
+
+/// `play` with options.
+pub fn play_with(
+    endpoint: &Endpoint,
+    media: &MediaSource,
+    options: CastOptions,
+) -> Result<Session, CastError> {
     let playback = match backend(endpoint)? {
-        Backend::GoogleCast(address) => Playback::GoogleCast(cast_google::play(address, media)?),
+        Backend::GoogleCast(address) => Playback::GoogleCast(cast_google::play_with(
+            address,
+            media,
+            options.replace_running_app,
+        )?),
         Backend::Dlna(url) => Playback::Dlna(cast_dlna::play_with_mime(
             url,
             media.url(),
@@ -59,6 +86,44 @@ pub fn play(endpoint: &Endpoint, media: &MediaSource) -> Result<Session, CastErr
         protocol: endpoint.protocol,
         playback,
     })
+}
+
+pub use cast_google::RunningApp;
+
+/// Applications running on a Google Cast receiver (diagnostics, session conflicts).
+pub fn running_apps(endpoint: &Endpoint) -> Result<Vec<RunningApp>, CastError> {
+    match backend(endpoint)? {
+        Backend::GoogleCast(address) => cast_google::running_apps(address),
+        Backend::Dlna(_) => Err(CastError {
+            code: ErrorCode::UnsupportedMode,
+            message: "Disponibile solo per Google Cast.",
+        }),
+    }
+}
+
+/// Show a live stream produced by the host on the selected receiver.
+/// The stream must already hold a few segments (`Stream::wait_ready`).
+pub fn mirror(endpoint: &Endpoint, stream: &Stream) -> Result<Session, CastError> {
+    mirror_with(endpoint, stream, CastOptions::default())
+}
+
+/// `mirror` with options.
+pub fn mirror_with(
+    endpoint: &Endpoint,
+    stream: &Stream,
+    options: CastOptions,
+) -> Result<Session, CastError> {
+    match backend(endpoint)? {
+        Backend::GoogleCast(address) => {
+            let url = stream.url_for(address.ip())?;
+            let source = MediaSource::live(&url, "application/x-mpegurl")?;
+            play_with(endpoint, &source, options)
+        }
+        Backend::Dlna(_) => Err(CastError {
+            code: ErrorCode::UnsupportedMode,
+            message: "La trasmissione live su DLNA non è ancora disponibile.",
+        }),
+    }
 }
 
 /// Handle to one playback. The host can move it to a worker and query or stop it.
@@ -177,8 +242,15 @@ mod tests {
                 Support::Unsupported
             ]
         );
-        assert!(
-            options(&device, Mode::Mirror).all(|option| option.support == Support::Unsupported)
+        assert_eq!(
+            options(&device, Mode::Mirror)
+                .map(|option| option.support)
+                .collect::<Vec<_>>(),
+            [
+                Support::Experimental,
+                Support::Unsupported,
+                Support::Unsupported
+            ]
         );
     }
 

@@ -143,6 +143,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cast-stream"
+version = "0.1.0"
+dependencies = [
+ "cast-core",
+ "ring",
+]
+
+[[package]]
 name = "cc"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1169,6 +1177,7 @@ dependencies = [
  "cast-discovery",
  "cast-dlna",
  "cast-google",
+ "cast-stream",
  "serde",
  "url",
 ]

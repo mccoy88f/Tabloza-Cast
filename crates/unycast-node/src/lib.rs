@@ -1,13 +1,16 @@
 //! Node-API adapter for UnyCast.
 
-use napi::bindgen_prelude::{retain_current_module_for_unload_safety, spawn_blocking};
+use napi::bindgen_prelude::{Buffer, retain_current_module_for_unload_safety, spawn_blocking};
 use napi::{Error, Result};
 use napi_derive::napi;
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use unycast::{CastError, Device, DiscoveryWatch, Endpoint, MediaSource, Mode, Session};
+use unycast::{
+    CastError, CastOptions, Device, DiscoveryWatch, Endpoint, MediaSource, Mode, Session, Stream,
+    StreamConfig,
+};
 
 #[napi]
 pub async fn discover(timeout_ms: u32) -> Result<Value> {
@@ -82,6 +85,101 @@ impl NodeSession {
             to_value(session.stop().map_err(cast_error)?)
         })
         .await
+    }
+}
+
+/// Live stream fed by the host with encoded H.264 access units and AAC ADTS frames.
+#[napi(js_name = "Stream")]
+pub struct NodeStream {
+    stream: Arc<Stream>,
+}
+
+#[napi(js_name = "createStream")]
+pub fn create_stream(segment_ms: u32, window: u32) -> Result<NodeStream> {
+    let config = StreamConfig {
+        segment_target: duration(segment_ms, 10_000)?,
+        window: window as usize,
+    };
+    let stream = Stream::start(config).map_err(cast_error)?;
+    Ok(NodeStream {
+        stream: Arc::new(stream),
+    })
+}
+
+#[napi]
+impl NodeStream {
+    /// One H.264 access unit (Annex B). Runs on the caller thread: it only copies into memory.
+    #[napi(js_name = "pushVideo")]
+    pub fn push_video(&self, data: Buffer, pts_us: f64, keyframe: bool) -> Result<()> {
+        self.stream
+            .push_video(&data, micros(pts_us)?, keyframe)
+            .map_err(cast_error)
+    }
+
+    /// One or more AAC ADTS frames.
+    #[napi(js_name = "pushAudio")]
+    pub fn push_audio(&self, data: Buffer, pts_us: f64) -> Result<()> {
+        self.stream
+            .push_audio(&data, micros(pts_us)?)
+            .map_err(cast_error)
+    }
+
+    #[napi(js_name = "waitReady")]
+    pub async fn wait_ready(&self, segments: u32, timeout_ms: u32) -> Result<()> {
+        let stream = self.stream.clone();
+        let timeout = duration(timeout_ms, 120_000)?;
+        blocking(move || {
+            stream
+                .wait_ready(segments as usize, timeout)
+                .map_err(cast_error)
+        })
+        .await
+    }
+
+    #[napi]
+    pub fn stats(&self) -> Result<Value> {
+        let stats = self.stream.stats();
+        Ok(serde_json::json!({
+            "videoFrames": stats.video_frames,
+            "audioFrames": stats.audio_frames,
+            "segments": stats.segments,
+            "requests": stats.requests,
+        }))
+    }
+
+    /// Show the stream on the selected receiver (Google Cast).
+    #[napi]
+    pub async fn mirror(&self, endpoint: Value, replace_running_app: bool) -> Result<NodeSession> {
+        let endpoint = parse_endpoint(endpoint)?;
+        let stream = self.stream.clone();
+        blocking(move || {
+            let options = CastOptions {
+                replace_running_app,
+            };
+            let session = unycast::mirror_with(&endpoint, &stream, options).map_err(cast_error)?;
+            Ok(NodeSession {
+                endpoint_id: session.endpoint_id().to_owned(),
+                protocol: to_value(session.protocol())?,
+                session: Arc::new(Mutex::new(session)),
+            })
+        })
+        .await
+    }
+
+    #[napi]
+    pub fn close(&self) {
+        self.stream.close();
+    }
+}
+
+fn micros(value: f64) -> Result<u64> {
+    if (0.0..=9_007_199_254_740_991.0).contains(&value) && value.fract() == 0.0 {
+        Ok(value as u64)
+    } else {
+        Err(error(
+            "InvalidSource",
+            "ptsUs must be a non-negative integer",
+        ))
     }
 }
 

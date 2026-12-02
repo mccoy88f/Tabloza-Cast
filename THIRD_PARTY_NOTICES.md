@@ -11,3 +11,5 @@ Il provider Google Cast usa [rustls](https://github.com/rustls/rustls) (Apache-2
 I test Google Cast usano [rcgen](https://github.com/rustls/rcgen) (MIT OR Apache-2.0) per generare il certificato del ricevitore simulato.
 
 Il binding Node.js ed Electron usa [NAPI‑RS](https://github.com/napi-rs/napi-rs) (MIT), con il runtime Tokio (MIT) per spostare le operazioni di rete fuori dal thread JavaScript.
+
+Il crate `cast-stream` usa [ring](https://github.com/briansmith/ring) (licenza ISC e altre, vedi il repository) per generare il percorso casuale del flusso. Muxer MPEG‑TS, playlist HLS e server HTTP sono scritti nel progetto, senza dipendenze aggiuntive.

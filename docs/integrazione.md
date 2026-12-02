@@ -19,6 +19,9 @@ unycast = { path = "../tabloza-unycast/crates/unycast" }
 | Verifica | `probe_media(endpoint)` | Esito del contatto con il servizio di controllo del ricevitore. |
 | Avvio | `MediaSource::new(url, mime)`, `play(endpoint, &source)` | Handle `Session` legato all'endpoint e alla riproduzione avviata. |
 | Controllo | `session.status()`, `session.stop()` | Stato corrente ed esito dell'arresto. |
+| Flusso live | `Stream::start(config)`, `push_video`, `push_audio`, `wait_ready` | Flusso HLS servito in LAN dall'audio e dal video codificati dall'host. |
+| Trasmissione | `mirror(endpoint, &stream)`, `mirror_with(…, CastOptions)` | `Session` sul ricevitore Google Cast che mostra il flusso. |
+| Diagnosi | `running_apps(endpoint)` | App in esecuzione sul ricevitore Google Cast (es. per spiegare un `SessionConflict`). |
 
 Le operazioni di rete sono bloccanti e vanno eseguite su un worker dell'applicazione. Una `Session` può essere trasferita tra thread. Conserva l'handle fino alla chiusura e serializza i comandi che riguardano lo stesso ricevitore. Chiamare `stop()` è un'operazione esplicita. Il rilascio dell'handle non genera traffico di rete.
 
@@ -49,6 +52,34 @@ fn start_selected(
 
 Usa `session.status()` per distinguere caricamento, riproduzione, pausa, fine, sostituzione e errore. All'arresto, `Stopped` indica un comando accettato, `AlreadyIdle` una sessione già inattiva e `SourceChanged` una sorgente o sessione sostituita. Un arresto riuscito è idempotente. Il ricevitore scarica il contenuto dall'URL HTTP(S) ricevuto. Usa un URL direttamente riproducibile, raggiungibile anche dalla TV, e passa il tipo MIME del file. Il provider Cast attuale invia media con tipo di flusso `BUFFERED`.
 
+## Trasmettere audio e video dal vivo
+
+La libreria non cattura lo schermo: l'host (per esempio Electron con WebCodecs) codifica e consegna i frame. `Stream` li impacchetta in segmenti MPEG‑TS, mantiene una playlist HLS live e la serve via HTTP solo a indirizzi privati, link‑local o loopback, con un percorso casuale. `mirror` passa l'URL al ricevitore come contenuto `LIVE`.
+
+| Ingresso | Formato richiesto |
+|---|---|
+| Video | H.264 Annex B, un access unit per chiamata, **senza B‑frame**; il primo keyframe con SPS e PPS. Profilo provato: High, 720p/1080p, keyframe ogni 1–2 s |
+| Audio | AAC‑LC in frame ADTS (48 kHz stereo provato) |
+| Tempi | Microsecondi crescenti, stesso orologio per audio e video |
+
+```rust,no_run
+use std::time::Duration;
+use unycast::{CastError, Endpoint, Stream, StreamConfig};
+
+fn show(endpoint: &Endpoint) -> Result<(), CastError> {
+    let stream = Stream::start(StreamConfig::default())?; // segmenti da 2 s, finestra 8
+    // L'host chiama stream.push_video(au, pts_us, keyframe) e stream.push_audio(adts, pts_us).
+    stream.wait_ready(3, Duration::from_secs(20))?;
+    let mut session = unycast::mirror(endpoint, &stream)?;
+    // …
+    session.stop()?;
+    stream.close();
+    Ok(())
+}
+```
+
+Il ricevitore parte tre segmenti dietro la diretta (`EXT-X-START`): latenza di circa 6–8 s con i valori predefiniti. Se il ricevitore ha un'altra app attiva, `mirror` restituisce `SessionConflict`; `mirror_with` con `replace_running_app: true` la chiude, da usare solo dopo la conferma dell'utente. Sul ricevitore compare il lettore predefinito di Google: l'interfaccia (avvio, buffering) non è personalizzabile.
+
 ## Discovery e disponibilità
 
 | Protocollo | Discovery combinata | Riproduzione tramite UnyCast |
@@ -67,7 +98,18 @@ Sulla LAN il provider Cast usa TLS, con prova di possesso della chiave nella con
 cargo run --locked -p cast-cli -- discover --json --protocol all
 cargo run --locked -p cast-cli -- media probe 'ENDPOINT_ID' --json
 cargo run --locked -p cast-cli -- media play 'ENDPOINT_ID' 'https://example.org/demo.mp4' --mime video/mp4 --duration 15 --json
+cargo run --locked -p cast-cli -- media status 'ENDPOINT_ID' --json
+cargo run --locked -p cast-cli -- stream 'ENDPOINT_ID' video.h264 audio.aac --duration 60 [--replace] [--live 25] --json
 ```
+
+`stream` ripete in loop i file (o, con `--live FPS`, li legge mentre un encoder li scrive, ad esempio due named pipe di ffmpeg) e li trasmette; con `local` al posto dell'ID serve solo il flusso e ne stampa l'URL. File di prova:
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30 -t 20 -c:v libx264 -bf 0 -g 60 -x264-params aud=1 -pix_fmt yuv420p -f h264 video.h264
+ffmpeg -f lavfi -i sine=frequency=440:sample_rate=48000 -t 20 -c:a aac -ac 2 -f adts audio.aac
+```
+
+Con `UNYCAST_DEBUG=1` la CLI stampa i messaggi Cast e le richieste HTTP del ricevitore.
 
 Copia `ENDPOINT_ID` da `devices[].endpoints[].id` e sostituisci l'URL di esempio con un file raggiungibile. `media play` stampa i cambi di stato su stderr e il risultato dello stop su stdout. Ctrl+C richiede lo stop della sessione della CLI. Se una richiesta di rete è in corso, lo stop viene eseguito appena termina.
 
