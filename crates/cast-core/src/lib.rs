@@ -1,0 +1,77 @@
+//! Framework-independent models for discovery and casting.
+
+use serde::Serialize;
+use std::net::SocketAddr;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Protocol {
+    GoogleCast,
+    Dlna,
+    AirPlay,
+    Miracast,
+    #[serde(rename = "webrtc")]
+    WebRtc,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mode {
+    Web,
+    Media,
+    Mirror,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Support {
+    Supported,
+    Experimental,
+    Unknown,
+    Unsupported,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Capability {
+    pub mode: Mode,
+    pub support: Support,
+    pub audio: Option<bool>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Endpoint {
+    pub protocol: Protocol,
+    pub id: String,
+    pub address: SocketAddr,
+    pub capabilities: Vec<Capability>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub endpoints: Vec<Endpoint>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum ErrorCode {
+    DiscoveryDenied,
+    NetworkUnreachable,
+    Timeout,
+    UnsupportedMode,
+    Internal,
+}
+
+#[derive(Debug)]
+pub struct CastError {
+    pub code: ErrorCode,
+    pub message: &'static str,
+}
+
+impl std::fmt::Display for CastError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message)
+    }
+}
+
+impl std::error::Error for CastError {}
