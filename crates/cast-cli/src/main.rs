@@ -1,8 +1,10 @@
-use cast_core::CastError;
+use cast_core::{CastError, ErrorCode};
+use std::ffi::OsStr;
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::time::Duration;
 
-const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna] | unycast dlna probe URL --json\n     unycast dlna play URL_DESCRITTORE URL_MEDIA --duration SECONDI --json\n     unycast --help";
+const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna] | unycast dlna probe URL --json\n     unycast dlna play URL_DESCRITTORE URL_MEDIA --duration SECONDI [--mime TIPO] --json\n     unycast --help";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn main() -> ExitCode {
@@ -41,28 +43,33 @@ fn main() -> ExitCode {
             media,
             option,
             duration,
-            format,
-        ] if protocol == "dlna"
-            && command == "play"
-            && option == "--duration"
-            && format == "--json" =>
-        {
-            match (descriptor.to_str(), media.to_str(), duration.to_str()) {
-                (Some(descriptor), Some(media), Some(duration)) => {
-                    let seconds = duration
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|n| (1..=3600).contains(n));
-                    match seconds {
-                        Some(seconds) => {
-                            print_json(play_for(descriptor, media, Duration::from_secs(seconds)))
-                        }
-                        None => usage_error(),
-                    }
-                }
-                _ => usage_error(),
+            rest @ ..,
+        ] if protocol == "dlna" && command == "play" && option == "--duration" => match rest {
+            [format] if format == "--json" => run_play(descriptor, media, duration, None),
+            [mime_option, mime, format] if mime_option == "--mime" && format == "--json" => {
+                let Some(mime) = mime.to_str() else {
+                    return usage_error();
+                };
+                run_play(descriptor, media, duration, Some(mime))
             }
-        }
+            _ => usage_error(),
+        },
+        _ => usage_error(),
+    }
+}
+
+fn run_play(descriptor: &OsStr, media: &OsStr, duration: &OsStr, mime: Option<&str>) -> ExitCode {
+    let seconds = duration
+        .to_str()
+        .and_then(|duration| duration.parse::<u64>().ok())
+        .filter(|seconds| (1..=3600).contains(seconds));
+    match (descriptor.to_str(), media.to_str(), seconds) {
+        (Some(descriptor), Some(media), Some(seconds)) => print_json(play_for(
+            descriptor,
+            media,
+            Duration::from_secs(seconds),
+            mime,
+        )),
         _ => usage_error(),
     }
 }
@@ -71,13 +78,26 @@ fn play_for(
     descriptor: &str,
     media: &str,
     duration: Duration,
+    mime: Option<&str>,
 ) -> Result<cast_dlna::StopOutcome, CastError> {
-    let mut playback = cast_dlna::play(descriptor, media)?;
+    let (interrupt, signal) = mpsc::sync_channel(1);
+    ctrlc::set_handler(move || {
+        let _ = interrupt.try_send(());
+    })
+    .map_err(|_| CastError {
+        code: ErrorCode::Internal,
+        message: "Impossibile registrare l’handler di Ctrl+C.",
+    })?;
+
+    let mut playback = match mime {
+        Some(mime) => cast_dlna::play_with_mime(descriptor, media, mime)?,
+        None => cast_dlna::play(descriptor, media)?,
+    };
     eprintln!(
-        "Comando Play accettato. Controllo stop tra {} secondi.",
+        "Comando Play accettato. Controllo stop tra {} secondi o con Ctrl+C.",
         duration.as_secs()
     );
-    std::thread::sleep(duration);
+    let _ = signal.recv_timeout(duration);
     playback.stop()
 }
 

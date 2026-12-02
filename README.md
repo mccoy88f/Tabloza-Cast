@@ -33,12 +33,12 @@ La sonda restituisce stato, esito e velocità dichiarati dal ricevitore. Accetta
 Su un ricevitore DLNA inattivo, seleziona il descrittore e un URL media di prova raggiungibile dalla TV:
 
 ```sh
-unycast dlna play http://192.168.1.20:8080/description.xml 'http://192.168.1.10/test.mp4' --duration 60 --json
+unycast dlna play http://192.168.1.20:8080/description.xml 'http://192.168.1.10/test.mp4' --duration 60 --mime video/mp4 --json
 ```
 
-Dopo l’attesa indicata, la CLI restituisce `"stopped"`, `"already-idle"` oppure `"source-changed"`. La durata può essere da 1 a 3600 secondi. Il ricevitore scarica direttamente il media.
+Alla scadenza o con Ctrl+C, la CLI restituisce `"stopped"`, `"already-idle"` oppure `"source-changed"`. La durata può essere da 1 a 3600 secondi. Il ricevitore scarica direttamente il media. L’opzione `--mime` è facoltativa e aggiunge metadati DIDL-Lite per tipi audio, video o immagine, ad esempio `video/mp4`.
 
-Il controllo avviene sull’istanza AVTransport condivisa. Usa un ricevitore di prova dedicato e lascia in esecuzione la CLI fino all’esito finale. Vedi i [limiti e la procedura di verifica](docs/spikes/003-dlna-avtransport.md#riproduzione-sperimentale).
+Il controllo avviene sull’istanza AVTransport condivisa. Usa un ricevitore di prova dedicato e attendi l’esito della CLI anche dopo Ctrl+C. Vedi i [limiti e la procedura di verifica](docs/spikes/003-dlna-avtransport.md#riproduzione-sperimentale).
 
 ## Compilare la CLI
 

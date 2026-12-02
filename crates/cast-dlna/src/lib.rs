@@ -28,19 +28,38 @@ pub fn probe(description_url: &str) -> Result<TransportInfo, CastError> {
 
 /// Load and play a media URL on an idle renderer. The caller must explicitly stop it.
 pub fn play(description_url: &str, media_url: &str) -> Result<Playback, CastError> {
+    start_playback(description_url, media_url, None)
+}
+
+/// Load and play a media URL with DIDL-Lite metadata generated from its MIME type.
+pub fn play_with_mime(
+    description_url: &str,
+    media_url: &str,
+    mime_type: &str,
+) -> Result<Playback, CastError> {
+    start_playback(description_url, media_url, Some(mime_type))
+}
+
+fn start_playback(
+    description_url: &str,
+    media_url: &str,
+    mime_type: Option<&str>,
+) -> Result<Playback, CastError> {
     let source = media_source(media_url)?;
+    let uri = escape_xml(source.as_str());
+    let metadata = mime_type
+        .map(|mime| media_metadata(&uri, mime))
+        .transpose()?;
     let transport = Transport::connect(description_url)?;
     if !transport.info()?.idle() {
         return Err(session_conflict());
     }
-    let uri = source
-        .as_str()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    let metadata = metadata.as_deref().unwrap_or("");
     transport.command(
         "SetAVTransportURI",
-        &format!("<CurrentURI>{uri}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"),
+        &format!(
+            "<CurrentURI>{uri}</CurrentURI><CurrentURIMetaData>{metadata}</CurrentURIMetaData>"
+        ),
     )?;
     if !transport.has_source(&source)? {
         return Err(session_conflict());
@@ -177,6 +196,43 @@ fn media_source(raw: &str) -> Result<Url, CastError> {
             code: ErrorCode::InvalidSource,
             message: "Serve un URL media HTTP o HTTPS senza credenziali integrate.",
         })
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn media_metadata(escaped_uri: &str, mime_type: &str) -> Result<String, CastError> {
+    let (kind, subtype) = mime_type.split_once('/').unwrap_or(("", ""));
+    let class = match kind {
+        "audio" => "object.item.audioItem",
+        "image" => "object.item.imageItem",
+        "video" => "object.item.videoItem",
+        _ => return Err(invalid_mime()),
+    };
+    if subtype.is_empty()
+        || mime_type.len() > 127
+        || !subtype
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'+' | b'.' | b'_'))
+    {
+        return Err(invalid_mime());
+    }
+
+    let didl = format!(
+        r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>UnyCast</dc:title><upnp:class>{class}</upnp:class><res protocolInfo="http-get:*:{mime_type}:*">{escaped_uri}</res></item></DIDL-Lite>"#
+    );
+    Ok(escape_xml(&didl))
+}
+
+fn invalid_mime() -> CastError {
+    CastError {
+        code: ErrorCode::InvalidSource,
+        message: "Specificare un tipo MIME audio, video o immagine senza parametri.",
+    }
 }
 
 fn session_conflict() -> CastError {

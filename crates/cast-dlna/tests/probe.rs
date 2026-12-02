@@ -158,7 +158,10 @@ fn response(action: &str, data: &str) -> String {
     )
 }
 
-fn playback_fixture(steps: Vec<(&'static str, String)>) -> (String, thread::JoinHandle<()>) {
+fn playback_fixture(
+    steps: Vec<(&'static str, String)>,
+    mime_type: Option<&'static str>,
+) -> (String, thread::JoinHandle<()>) {
     let (listener, url) = mock();
     let fixture = thread::spawn(move || {
         let mut stream = accept(&listener);
@@ -175,6 +178,28 @@ fn playback_fixture(steps: Vec<(&'static str, String)>) -> (String, thread::Join
             assert!(body.contains("<InstanceID>0</InstanceID>"));
             if action == "SetAVTransportURI" {
                 assert!(body.contains(&format!("<CurrentURI>{XML_MEDIA}</CurrentURI>")));
+                let soap = roxmltree::Document::parse(&body).unwrap();
+                let metadata = soap
+                    .descendants()
+                    .find(|node| node.has_tag_name("CurrentURIMetaData"))
+                    .unwrap();
+                if let Some(mime_type) = mime_type {
+                    let didl = roxmltree::Document::parse(metadata.text().unwrap()).unwrap();
+                    let resource = didl
+                        .descendants()
+                        .find(|node| node.tag_name().name() == "res")
+                        .unwrap();
+                    let class = didl
+                        .descendants()
+                        .find(|node| node.tag_name().name() == "class")
+                        .unwrap();
+                    let protocol = format!("http-get:*:{mime_type}:*");
+                    assert_eq!(resource.attribute("protocolInfo"), Some(protocol.as_str()));
+                    assert_eq!(resource.text(), Some(MEDIA));
+                    assert_eq!(class.text(), Some("object.item.videoItem"));
+                } else {
+                    assert!(metadata.text().is_none());
+                }
             }
             if action == "Play" {
                 assert!(body.contains("<Speed>1</Speed>"));
@@ -223,7 +248,7 @@ fn stops_loaded_source_once_even_if_called_twice() {
         ),
         ("Stop", response("Stop", "")),
     ]);
-    let (url, fixture) = playback_fixture(steps);
+    let (url, fixture) = playback_fixture(steps, None);
 
     let mut playback = cast_dlna::play(&url, MEDIA).unwrap();
     assert_eq!(playback.stop().unwrap(), cast_dlna::StopOutcome::Stopped);
@@ -247,7 +272,7 @@ fn leaves_a_different_active_source_playing() {
             ),
         ),
     ]);
-    let (url, fixture) = playback_fixture(steps);
+    let (url, fixture) = playback_fixture(steps, None);
 
     let mut playback = cast_dlna::play(&url, MEDIA).unwrap();
     assert_eq!(
@@ -259,10 +284,13 @@ fn leaves_a_different_active_source_playing() {
 
 #[test]
 fn does_not_load_media_when_receiver_is_busy() {
-    let (url, fixture) = playback_fixture(vec![(
-        "GetTransportInfo",
-        TRANSPORT_INFO.replace("STOPPED", "PAUSED_PLAYBACK"),
-    )]);
+    let (url, fixture) = playback_fixture(
+        vec![(
+            "GetTransportInfo",
+            TRANSPORT_INFO.replace("STOPPED", "PAUSED_PLAYBACK"),
+        )],
+        None,
+    );
     assert!(
         matches!(cast_dlna::play(&url, MEDIA), Err(error) if error.code == ErrorCode::SessionConflict)
     );
@@ -280,7 +308,7 @@ fn does_not_send_play_if_loaded_source_was_replaced() {
             "<CurrentURI>http://192.168.1.20/other.mp4</CurrentURI>",
         ),
     ));
-    let (url, fixture) = playback_fixture(steps);
+    let (url, fixture) = playback_fixture(steps, None);
 
     assert!(
         matches!(cast_dlna::play(&url, MEDIA), Err(error) if error.code == ErrorCode::SessionConflict)
@@ -294,4 +322,26 @@ fn requires_a_http_media_source_before_connecting() {
         cast_dlna::play("not a descriptor url", "file:///test.mp4"),
         Err(error) if error.code == ErrorCode::InvalidSource
     ));
+}
+
+#[test]
+fn passes_valid_didl_lite_as_escaped_soap_text() {
+    let (url, fixture) = playback_fixture(playback_start(), Some("video/mp4"));
+    assert!(cast_dlna::play_with_mime(&url, MEDIA, "video/mp4").is_ok());
+    fixture.join().unwrap();
+}
+
+#[test]
+fn rejects_malformed_mime_before_connecting() {
+    for mime in [
+        "application/xml",
+        "video/",
+        "video/mp4; charset=utf-8",
+        "video/mp4\"",
+    ] {
+        assert!(matches!(
+            cast_dlna::play_with_mime("not a descriptor url", MEDIA, mime),
+            Err(error) if error.code == ErrorCode::InvalidSource
+        ));
+    }
 }
