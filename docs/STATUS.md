@@ -53,3 +53,19 @@ Prove su Sony BRAVIA KD‑65XE8596, 2 dicembre 2026:
 - Spotify attivo sulla TV: `SessionConflict` senza modifiche; con `--replace` l'app viene chiusa.
 
 Correzioni emerse sul campo: avvio delle app e `LOAD` live richiedono più di 5 s su Android TV (attesa portata a 20 s); le risposte del ricevitore indirizzate a tutti i mittenti ora vengono riconosciute; con segmenti da 1 s e senza `EXT-X-START` il lettore restava sul bordo della diretta e mostrava di continuo la barra di caricamento (ora segmenti da 2 s, partenza tre segmenti indietro). Latenza osservata circa 6–8 s. DLNA live e bassa latenza (Cast Streaming) restano da fare.
+
+## Latenza misurata e prima prova Cast Streaming
+
+Misure con un orologio sovrimpresso al video dal vivo (Sony BRAVIA KD‑65XE8596, 2 dicembre 2026):
+
+| Ricevitore | Trasporto | Segmenti, partenza | Ritardo |
+|---|---|---|---|
+| App «Android AirPlay» sulla TV (si presenta come AppleTV3,2, senza password) | `POST /play` del flusso HLS | 2 s, 3 dietro | ~7 s |
+| stessa | stessa | 1 s, 1 dietro | ~3 s |
+| stessa | stessa | 0,5 s, 1 dietro | ~2 s, fluido |
+| Google Cast, Default Media Receiver | HLS `LIVE` | 0,5 s, 1 dietro | ~5 s, barra solo all'avvio |
+
+`StreamConfig` ha ora `start_behind` (segmenti di partenza dietro la diretta) e la CLI `--segment-ms` e `--behind`. I keyframe devono cadere almeno ogni segmento.
+
+Prova di fattibilità Cast Streaming (`cast_google::streaming`, CLI `cast-streaming`): avvio del ricevitore integrato «Chrome Mirroring» (`0F5096E8`), OFFER/ANSWER sul namespace `webrtc`, RTP cifrato AES‑128‑CTR e sender report RTCP. La BRAVIA ha accettato H.264 720p con ritardo di 400 ms, ha confermato ogni frame (feedback RTCP «CAST») senza perdite in 30 s; immagine fluida confermata a vista. Solo video, senza ritrasmissioni: versione completa in corso.
+

@@ -25,6 +25,9 @@ pub struct StreamConfig {
     pub segment_target: Duration,
     /// Segments kept in the live playlist.
     pub window: usize,
+    /// Where the receiver should start, in segments behind the live edge (`EXT-X-START`).
+    /// Fewer means less delay; players that stall at the edge need about three.
+    pub start_behind: u32,
 }
 
 impl Default for StreamConfig {
@@ -34,6 +37,7 @@ impl Default for StreamConfig {
         Self {
             segment_target: Duration::from_secs(2),
             window: 8,
+            start_behind: 3,
         }
     }
 }
@@ -91,6 +95,11 @@ pub(crate) struct Segment {
 impl Stream {
     /// Start the HTTP server on an ephemeral port of every interface. Only LAN peers are served.
     pub fn start(config: StreamConfig) -> Result<Self, CastError> {
+        if config.start_behind as usize >= config.window {
+            return Err(invalid(
+                "Il punto di partenza deve stare dentro la finestra della playlist.",
+            ));
+        }
         if config.window < 3
             || config.window > 60
             || config.segment_target.is_zero()
@@ -347,7 +356,8 @@ impl Shared {
         let first = state.segments.front()?;
         // Start a few segments behind the live edge so the player never runs dry
         // (on a BRAVIA it otherwise sits at the edge and rebuffers at every segment).
-        let start = 3 * state.config.segment_target.as_secs().max(1);
+        let start =
+            state.config.segment_target.as_secs_f64() * f64::from(state.config.start_behind);
         let target = state
             .segments
             .iter()
@@ -356,7 +366,7 @@ impl Shared {
             .unwrap_or(1)
             .max(1);
         let mut out = format!(
-            "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-START:TIME-OFFSET=-{start}.0,PRECISE=NO\n#EXT-X-MEDIA-SEQUENCE:{}\n",
+            "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-START:TIME-OFFSET=-{start:.1},PRECISE=NO\n#EXT-X-MEDIA-SEQUENCE:{}\n",
             first.sequence
         );
         for segment in &state.segments {

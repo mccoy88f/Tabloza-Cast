@@ -1,6 +1,7 @@
 //! Media playback through the Google Cast Default Media Receiver.
 
 mod channel;
+pub mod streaming;
 
 use cast_core::{CastError, ErrorCode, MediaSource, PlaybackState, StopOutcome, StreamKind};
 use channel::{APP_TIMEOUT, Channel, MEDIA, PLATFORM, RECEIVER, rejected};

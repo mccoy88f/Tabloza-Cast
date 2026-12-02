@@ -99,6 +99,7 @@ pub fn create_stream(segment_ms: u32, window: u32) -> Result<NodeStream> {
     let config = StreamConfig {
         segment_target: duration(segment_ms, 10_000)?,
         window: window as usize,
+        start_behind: 3,
     };
     let stream = Stream::start(config).map_err(cast_error)?;
     Ok(NodeStream {

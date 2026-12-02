@@ -13,3 +13,5 @@ I test Google Cast usano [rcgen](https://github.com/rustls/rcgen) (MIT OR Apache
 Il binding Node.js ed Electron usa [NAPI‑RS](https://github.com/napi-rs/napi-rs) (MIT), con il runtime Tokio (MIT) per spostare le operazioni di rete fuori dal thread JavaScript.
 
 Il crate `cast-stream` usa [ring](https://github.com/briansmith/ring) (licenza ISC e altre, vedi il repository) per generare il percorso casuale del flusso. Muxer MPEG‑TS, playlist HLS e server HTTP sono scritti nel progetto, senza dipendenze aggiuntive.
+
+Il provider Cast Streaming usa [aes](https://github.com/RustCrypto/block-ciphers) e [ctr](https://github.com/RustCrypto/stream-ciphers) di RustCrypto (MIT OR Apache-2.0) per cifrare i frame in AES‑128‑CTR come previsto dal protocollo.

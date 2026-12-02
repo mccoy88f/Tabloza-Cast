@@ -12,6 +12,7 @@ doc = false
 [dependencies]
 cast-core = { path = "../cast-core" }
 cast-dlna = { path = "../cast-dlna" }
+cast-google = { path = "../cast-google" }
 cast-discovery = { path = "../cast-discovery" }
 serde = "=1.0.228"
 serde_json = "=1.0.150"

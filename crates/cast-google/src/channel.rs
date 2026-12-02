@@ -114,13 +114,33 @@ impl Channel {
         &mut self,
         namespace: &str,
         destination: &str,
-        mut payload: Value,
+        payload: Value,
         response_type: &str,
         timeout: Duration,
     ) -> Result<T, CastError> {
+        self.request_keyed(
+            namespace,
+            destination,
+            payload,
+            response_type,
+            timeout,
+            "requestId",
+        )
+    }
+
+    /// Like `request_within`, correlating on `id_key` (Cast Streaming uses `seqNum`).
+    pub(super) fn request_keyed<T: DeserializeOwned>(
+        &mut self,
+        namespace: &str,
+        destination: &str,
+        mut payload: Value,
+        response_type: &str,
+        timeout: Duration,
+        id_key: &str,
+    ) -> Result<T, CastError> {
         let request_id = self.next_request;
         self.next_request += 1;
-        payload["requestId"] = json!(request_id);
+        payload[id_key] = json!(request_id);
         let deadline = Instant::now() + timeout;
         self.send(namespace, destination, payload, deadline)?;
         loop {
@@ -148,13 +168,59 @@ impl Channel {
                 return Err(rejected());
             }
             // Receivers may answer to every sender ("*") while echoing our request id.
-            if frame.namespace == namespace && body["requestId"] == request_id {
+            if frame.namespace == namespace && body[id_key] == request_id {
                 if body["type"] != response_type {
                     return Err(rejected());
                 }
                 return serde_json::from_value(body).map_err(|_| rejected());
             }
         }
+    }
+
+    /// Keep the connection alive for a long session: answer PINGs until `stop` is set or the
+    /// receiver closes the connection. Returns when the session can no longer be controlled.
+    pub(super) fn serve_heartbeats(&mut self, stop: &std::sync::atomic::AtomicBool) {
+        use std::sync::atomic::Ordering;
+        while !stop.load(Ordering::Relaxed) {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let Ok(frame) = self.read_frame(deadline) else {
+                return;
+            };
+            let Some(payload) = frame.payload else {
+                continue;
+            };
+            let Ok(body) = serde_json::from_str::<Value>(&payload) else {
+                continue;
+            };
+            debug("<-", &frame.namespace, &payload);
+            if frame.namespace == HEARTBEAT && body["type"] == "PING" {
+                if self
+                    .send(
+                        HEARTBEAT,
+                        &frame.source,
+                        json!({"type": "PONG"}),
+                        Instant::now() + TIMEOUT,
+                    )
+                    .is_err()
+                {
+                    return;
+                }
+            } else if frame.namespace == CONNECTION && body["type"] == "CLOSE" {
+                return;
+            }
+        }
+    }
+
+    /// Random bytes from the TLS provider (keys, SSRCs).
+    pub(super) fn random(bytes: &mut [u8]) -> Result<(), CastError> {
+        config()
+            .crypto_provider()
+            .secure_random
+            .fill(bytes)
+            .map_err(|_| CastError {
+                code: ErrorCode::Internal,
+                message: "Impossibile generare valori casuali.",
+            })
     }
 
     fn send(

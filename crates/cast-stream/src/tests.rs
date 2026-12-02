@@ -51,6 +51,7 @@ fn one_second() -> StreamConfig {
     StreamConfig {
         segment_target: Duration::from_secs(1),
         window: 6,
+        start_behind: 3,
     }
 }
 
@@ -120,6 +121,7 @@ fn rejects_unknown_tokens_and_waits_for_a_keyframe() {
 fn keeps_only_the_window_and_drops_old_segments() {
     let stream = Stream::start(StreamConfig {
         window: 3,
+        start_behind: 1,
         ..one_second()
     })
     .unwrap();
