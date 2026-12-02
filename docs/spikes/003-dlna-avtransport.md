@@ -20,4 +20,12 @@ cargo test --locked -p cast-dlna
 
 I test usano un server HTTP locale per verificare lettura del descrittore, risoluzione di un percorso relativo, richiesta SOAP, rifiuto di un’origine diversa e mancato inseguimento di un redirect. Per la verifica fisica, eseguire `unycast discover --json --protocol dlna`, selezionare un ricevitore e passare il relativo `description_url` a `unycast dlna probe URL --json`. Provare il comando con il ricevitore fermo e durante una riproduzione avviata direttamente dalla TV.
 
-Hardware `not-tested`. Restano da implementare il caricamento media e il controllo della sessione.
+Hardware `not-tested`.
+
+## Riproduzione sperimentale
+
+Il comando `unycast dlna play URL_DESCRITTORE URL_MEDIA --duration 600 --json` legge `GetTransportInfo` e carica il media se lo stato è `STOPPED` o `NO_MEDIA_PRESENT`. Verifica il valore di `CurrentURI` prima di inviare `Play` e di nuovo prima di un eventuale `Stop`. La libreria conserva l’esito di uno stop riuscito per rendere idempotente una seconda richiesta. Se il ricevitore è già inattivo o riporta un URL diverso, il comando di stop viene omesso.
+
+AVTransport 0 è condiviso. Un altro controller può cambiare contenuto tra verifica e comando, oppure usare lo stesso URL. Eseguire la prova su un ricevitore dedicato. L’interruzione forzata della CLI prima del controllo finale può lasciare la riproduzione attiva. Questo incremento invia metadati vuoti. Alcuni ricevitori possono richiedere DIDL-Lite o rifiutare codec, HTTPS o redirect del server media.
+
+Per il test fisico, usare un MP4 accessibile dalla LAN e osservare avvio e riproduzione per dieci minuti, poi controllare esito e stato della TV. Ripetere con il ricevitore occupato e con un cambio sorgente prima dell’arresto pianificato. Registrare modello, firmware, codec ed esito. Lo stato resta `not-tested` finché queste prove non vengono eseguite.

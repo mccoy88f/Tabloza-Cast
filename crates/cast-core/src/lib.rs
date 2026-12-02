@@ -62,6 +62,8 @@ pub enum ErrorCode {
     Timeout,
     UnsupportedMode,
     InvalidEndpoint,
+    InvalidSource,
+    SessionConflict,
     ReceiverRejected,
     Internal,
 }

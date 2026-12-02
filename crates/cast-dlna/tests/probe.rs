@@ -148,3 +148,150 @@ fn rejects_public_ipv4_and_hostnames_before_connecting() {
         );
     }
 }
+
+const MEDIA: &str = "http://192.168.1.20/test.mp4?sample=1&quality=low";
+const XML_MEDIA: &str = "http://192.168.1.20/test.mp4?sample=1&amp;quality=low";
+
+fn response(action: &str, data: &str) -> String {
+    format!(
+        r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:{action}Response xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">{data}</u:{action}Response></s:Body></s:Envelope>"#
+    )
+}
+
+fn playback_fixture(steps: Vec<(&'static str, String)>) -> (String, thread::JoinHandle<()>) {
+    let (listener, url) = mock();
+    let fixture = thread::spawn(move || {
+        let mut stream = accept(&listener);
+        let (headers, _) = request(&mut stream);
+        assert!(headers.starts_with("GET /upnp/renderer.xml HTTP/1.1"));
+        send(&mut stream, DESCRIPTOR);
+        drop(stream);
+
+        for (action, reply) in steps {
+            let mut stream = accept(&listener);
+            let (headers, body) = request(&mut stream);
+            assert!(headers.starts_with("POST /control/transport HTTP/1.1"));
+            assert!(headers.contains(&format!("#{action}\"")));
+            assert!(body.contains("<InstanceID>0</InstanceID>"));
+            if action == "SetAVTransportURI" {
+                assert!(body.contains(&format!("<CurrentURI>{XML_MEDIA}</CurrentURI>")));
+            }
+            if action == "Play" {
+                assert!(body.contains("<Speed>1</Speed>"));
+            }
+            send(&mut stream, &reply);
+        }
+
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    });
+    (url, fixture)
+}
+
+fn playback_start() -> Vec<(&'static str, String)> {
+    vec![
+        ("GetTransportInfo", TRANSPORT_INFO.to_owned()),
+        ("SetAVTransportURI", response("SetAVTransportURI", "")),
+        (
+            "GetMediaInfo",
+            response(
+                "GetMediaInfo",
+                &format!("<CurrentURI>{XML_MEDIA}</CurrentURI>"),
+            ),
+        ),
+        ("Play", response("Play", "")),
+    ]
+}
+
+#[test]
+fn stops_loaded_source_once_even_if_called_twice() {
+    let mut steps = playback_start();
+    steps.extend([
+        (
+            "GetTransportInfo",
+            TRANSPORT_INFO.replace("STOPPED", "PLAYING"),
+        ),
+        (
+            "GetMediaInfo",
+            response(
+                "GetMediaInfo",
+                &format!("<CurrentURI>{XML_MEDIA}</CurrentURI>"),
+            ),
+        ),
+        ("Stop", response("Stop", "")),
+    ]);
+    let (url, fixture) = playback_fixture(steps);
+
+    let mut playback = cast_dlna::play(&url, MEDIA).unwrap();
+    assert_eq!(playback.stop().unwrap(), cast_dlna::StopOutcome::Stopped);
+    assert_eq!(playback.stop().unwrap(), cast_dlna::StopOutcome::Stopped);
+    fixture.join().unwrap();
+}
+
+#[test]
+fn leaves_a_different_active_source_playing() {
+    let mut steps = playback_start();
+    steps.extend([
+        (
+            "GetTransportInfo",
+            TRANSPORT_INFO.replace("STOPPED", "PLAYING"),
+        ),
+        (
+            "GetMediaInfo",
+            response(
+                "GetMediaInfo",
+                "<CurrentURI>http://192.168.1.20/other.mp4</CurrentURI>",
+            ),
+        ),
+    ]);
+    let (url, fixture) = playback_fixture(steps);
+
+    let mut playback = cast_dlna::play(&url, MEDIA).unwrap();
+    assert_eq!(
+        playback.stop().unwrap(),
+        cast_dlna::StopOutcome::SourceChanged
+    );
+    fixture.join().unwrap();
+}
+
+#[test]
+fn does_not_load_media_when_receiver_is_busy() {
+    let (url, fixture) = playback_fixture(vec![(
+        "GetTransportInfo",
+        TRANSPORT_INFO.replace("STOPPED", "PAUSED_PLAYBACK"),
+    )]);
+    assert!(
+        matches!(cast_dlna::play(&url, MEDIA), Err(error) if error.code == ErrorCode::SessionConflict)
+    );
+    fixture.join().unwrap();
+}
+
+#[test]
+fn does_not_send_play_if_loaded_source_was_replaced() {
+    let mut steps = playback_start();
+    steps.truncate(2);
+    steps.push((
+        "GetMediaInfo",
+        response(
+            "GetMediaInfo",
+            "<CurrentURI>http://192.168.1.20/other.mp4</CurrentURI>",
+        ),
+    ));
+    let (url, fixture) = playback_fixture(steps);
+
+    assert!(
+        matches!(cast_dlna::play(&url, MEDIA), Err(error) if error.code == ErrorCode::SessionConflict)
+    );
+    fixture.join().unwrap();
+}
+
+#[test]
+fn requires_a_http_media_source_before_connecting() {
+    assert!(matches!(
+        cast_dlna::play("not a descriptor url", "file:///test.mp4"),
+        Err(error) if error.code == ErrorCode::InvalidSource
+    ));
+}

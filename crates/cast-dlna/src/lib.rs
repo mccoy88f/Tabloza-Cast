@@ -1,4 +1,4 @@
-//! Read-only probes for a user-selected DLNA MediaRenderer.
+//! AVTransport commands for a user-selected DLNA MediaRenderer.
 
 use cast_core::{CastError, ErrorCode};
 use roxmltree::{Document, Node, ParsingOptions};
@@ -23,30 +23,167 @@ pub struct TransportInfo {
 
 /// Read the selected receiver's descriptor and query AVTransport instance zero.
 pub fn probe(description_url: &str) -> Result<TransportInfo, CastError> {
-    let descriptor = Url::parse(description_url).map_err(|_| invalid_endpoint())?;
-    validate_lan_url(&descriptor)?;
-    let http: Agent = Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .max_response_header_size(16 * 1024)
-        .build()
-        .into();
+    Transport::connect(description_url)?.info()
+}
 
-    let description = read_xml(http.get(descriptor.as_str()).call().map_err(http_error)?)?;
-    let (control, service) = find_transport(&description, &descriptor)?;
-    let action = format!("\"{service}#GetTransportInfo\"");
-    let payload = format!(
-        r#"<?xml version="1.0"?><s:Envelope xmlns:s="{SOAP_NS}" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:GetTransportInfo xmlns:u="{service}"><InstanceID>0</InstanceID></u:GetTransportInfo></s:Body></s:Envelope>"#
-    );
-    let response = read_xml(
-        http.post(control.as_str())
-            .header("Content-Type", "text/xml; charset=utf-8")
-            .header("SOAPAction", &action)
-            .send(payload.as_bytes())
-            .map_err(http_error)?,
+/// Load and play a media URL on an idle renderer. The caller must explicitly stop it.
+pub fn play(description_url: &str, media_url: &str) -> Result<Playback, CastError> {
+    let source = media_source(media_url)?;
+    let transport = Transport::connect(description_url)?;
+    if !transport.info()?.idle() {
+        return Err(session_conflict());
+    }
+    let uri = source
+        .as_str()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    transport.command(
+        "SetAVTransportURI",
+        &format!("<CurrentURI>{uri}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>"),
     )?;
-    parse_transport_info(&response, &service)
+    if !transport.has_source(&source)? {
+        return Err(session_conflict());
+    }
+
+    let mut playback = Playback {
+        transport,
+        source,
+        stopped: None,
+    };
+    if let Err(error) = playback.transport.command("Play", "<Speed>1</Speed>") {
+        // A timed-out Play may have applied. Only attempt Stop if this URI is still active.
+        let _ = playback.stop();
+        return Err(error);
+    }
+    Ok(playback)
+}
+
+pub struct Playback {
+    transport: Transport,
+    source: Url,
+    stopped: Option<StopOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StopOutcome {
+    Stopped,
+    AlreadyIdle,
+    SourceChanged,
+}
+
+impl Playback {
+    /// Stop once, provided the renderer still reports the same active media URL.
+    pub fn stop(&mut self) -> Result<StopOutcome, CastError> {
+        if let Some(outcome) = self.stopped {
+            return Ok(outcome);
+        }
+        let outcome = if self.transport.info()?.idle() {
+            StopOutcome::AlreadyIdle
+        } else if !self.transport.has_source(&self.source)? {
+            StopOutcome::SourceChanged
+        } else {
+            self.transport.command("Stop", "")?;
+            StopOutcome::Stopped
+        };
+        self.stopped = Some(outcome);
+        Ok(outcome)
+    }
+}
+
+impl TransportInfo {
+    fn idle(&self) -> bool {
+        matches!(self.state.as_str(), "STOPPED" | "NO_MEDIA_PRESENT")
+    }
+}
+
+struct Transport {
+    http: Agent,
+    control: Url,
+    service: String,
+}
+
+impl Transport {
+    fn connect(description_url: &str) -> Result<Self, CastError> {
+        let descriptor = Url::parse(description_url).map_err(|_| invalid_endpoint())?;
+        validate_lan_url(&descriptor)?;
+        let http: Agent = Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .max_response_header_size(16 * 1024)
+            .build()
+            .into();
+        let description = read_xml(http.get(descriptor.as_str()).call().map_err(http_error)?)?;
+        let (control, service) = find_transport(&description, &descriptor)?;
+        Ok(Self {
+            http,
+            control,
+            service,
+        })
+    }
+
+    fn info(&self) -> Result<TransportInfo, CastError> {
+        let response = self.request("GetTransportInfo", "")?;
+        parse_transport_info(&response, &self.service)
+    }
+
+    fn has_source(&self, source: &Url) -> Result<bool, CastError> {
+        let response = self.request("GetMediaInfo", "")?;
+        let doc = xml(&response)?;
+        let info = action_response(&doc, &self.service, "GetMediaInfo")?;
+        let current_uri = field_text(info, &self.service, "CurrentURI").unwrap_or("");
+        Ok(Url::parse(current_uri).is_ok_and(|reported| reported == *source))
+    }
+
+    fn command(&self, action: &str, args: &str) -> Result<(), CastError> {
+        let response = self.request(action, args)?;
+        let doc = xml(&response)?;
+        action_response(&doc, &self.service, action)?;
+        Ok(())
+    }
+
+    fn request(&self, action: &str, args: &str) -> Result<String, CastError> {
+        let service = &self.service;
+        let soap_action = format!("\"{service}#{action}\"");
+        let payload = format!(
+            r#"<?xml version="1.0"?><s:Envelope xmlns:s="{SOAP_NS}" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{service}"><InstanceID>0</InstanceID>{args}</u:{action}></s:Body></s:Envelope>"#
+        );
+        read_xml(
+            self.http
+                .post(self.control.as_str())
+                .header("Content-Type", "text/xml; charset=utf-8")
+                .header("SOAPAction", &soap_action)
+                .send(payload.as_bytes())
+                .map_err(http_error)?,
+        )
+    }
+}
+
+fn media_source(raw: &str) -> Result<Url, CastError> {
+    Url::parse(raw)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+                && url.port() != Some(0)
+                && url.as_str().len() <= 8192
+        })
+        .ok_or(CastError {
+            code: ErrorCode::InvalidSource,
+            message: "Serve un URL media HTTP o HTTPS senza credenziali integrate.",
+        })
+}
+
+fn session_conflict() -> CastError {
+    CastError {
+        code: ErrorCode::SessionConflict,
+        message: "Il ricevitore è occupato o ha cambiato sorgente.",
+    }
 }
 
 fn validate_lan_url(url: &Url) -> Result<(), CastError> {
@@ -150,15 +287,9 @@ fn versioned(text: &str, prefix: &str) -> bool {
 
 fn parse_transport_info(input: &str, service: &str) -> Result<TransportInfo, CastError> {
     let doc = xml(input)?;
-    let envelope = doc.root_element();
-    if !envelope.has_tag_name((SOAP_NS, "Envelope")) {
-        return Err(rejected());
-    }
-    let body = child(envelope, SOAP_NS, "Body").ok_or_else(rejected)?;
-    let info = child(body, service, "GetTransportInfoResponse").ok_or_else(rejected)?;
+    let info = action_response(&doc, service, "GetTransportInfo")?;
     let field = |key| {
-        child_text(info, "", key)
-            .or_else(|| child_text(info, service, key))
+        field_text(info, service, key)
             .filter(|text| {
                 !text.is_empty() && text.len() <= 64 && !text.chars().any(char::is_control)
             })
@@ -170,6 +301,23 @@ fn parse_transport_info(input: &str, service: &str) -> Result<TransportInfo, Cas
         status: field("CurrentTransportStatus")?,
         speed: field("CurrentSpeed")?,
     })
+}
+
+fn action_response<'a, 'input>(
+    doc: &'a Document<'input>,
+    service: &str,
+    action: &str,
+) -> Result<Node<'a, 'input>, CastError> {
+    let envelope = doc.root_element();
+    if !envelope.has_tag_name((SOAP_NS, "Envelope")) {
+        return Err(rejected());
+    }
+    let body = child(envelope, SOAP_NS, "Body").ok_or_else(rejected)?;
+    child(body, service, &format!("{action}Response")).ok_or_else(rejected)
+}
+
+fn field_text<'a>(node: Node<'a, '_>, service: &str, name: &str) -> Option<&'a str> {
+    child_text(node, "", name).or_else(|| child_text(node, service, name))
 }
 
 fn child<'a, 'input>(

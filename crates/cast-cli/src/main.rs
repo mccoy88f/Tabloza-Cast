@@ -2,7 +2,7 @@ use cast_core::CastError;
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna] | unycast dlna probe URL --json | unycast --help";
+const USAGE: &str = "Uso: unycast discover --json [--protocol google-cast|dlna] | unycast dlna probe URL --json\n     unycast dlna play URL_DESCRITTORE URL_MEDIA --duration SECONDI --json\n     unycast --help";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn main() -> ExitCode {
@@ -34,8 +34,51 @@ fn main() -> ExitCode {
                 None => usage_error(),
             }
         }
+        [
+            protocol,
+            command,
+            descriptor,
+            media,
+            option,
+            duration,
+            format,
+        ] if protocol == "dlna"
+            && command == "play"
+            && option == "--duration"
+            && format == "--json" =>
+        {
+            match (descriptor.to_str(), media.to_str(), duration.to_str()) {
+                (Some(descriptor), Some(media), Some(duration)) => {
+                    let seconds = duration
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|n| (1..=3600).contains(n));
+                    match seconds {
+                        Some(seconds) => {
+                            print_json(play_for(descriptor, media, Duration::from_secs(seconds)))
+                        }
+                        None => usage_error(),
+                    }
+                }
+                _ => usage_error(),
+            }
+        }
         _ => usage_error(),
     }
+}
+
+fn play_for(
+    descriptor: &str,
+    media: &str,
+    duration: Duration,
+) -> Result<cast_dlna::StopOutcome, CastError> {
+    let mut playback = cast_dlna::play(descriptor, media)?;
+    eprintln!(
+        "Comando Play accettato. Controllo stop tra {} secondi.",
+        duration.as_secs()
+    );
+    std::thread::sleep(duration);
+    playback.stop()
 }
 
 fn usage_error() -> ExitCode {

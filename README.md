@@ -18,7 +18,7 @@ Per cercare ricevitori DLNA MediaRenderer via SSDP su IPv4:
 cargo run --locked -p cast-cli -- discover --json --protocol dlna
 ```
 
-La ricerca SSDP usa l’interfaccia IPv4 predefinita e mostra solo i ricevitori che annunciano un indirizzo HTTP numerico corrispondente al mittente. Lo snapshot contiene l’endpoint annunciato. La riproduzione DLNA richiede ancora l’integrazione AVTransport.
+La ricerca SSDP usa l’interfaccia IPv4 predefinita e mostra solo i ricevitori che annunciano un indirizzo HTTP numerico corrispondente al mittente. Lo snapshot contiene l’endpoint annunciato.
 
 Per interrogare AVTransport, seleziona un ricevitore e passa il suo campo `description_url`:
 
@@ -27,6 +27,18 @@ cargo run --locked -p cast-cli -- dlna probe http://192.168.1.20:8080/descriptio
 ```
 
 La sonda restituisce stato, esito e velocità dichiarati dal ricevitore. Accetta URL HTTP con IP locale e interroga il servizio AVTransport sullo stesso host e sulla stessa porta del descrittore.
+
+### Riproduzione DLNA sperimentale
+
+Su un ricevitore DLNA inattivo, seleziona il descrittore e un URL media di prova raggiungibile dalla TV:
+
+```sh
+unycast dlna play http://192.168.1.20:8080/description.xml 'http://192.168.1.10/test.mp4' --duration 60 --json
+```
+
+Dopo l’attesa indicata, la CLI restituisce `"stopped"`, `"already-idle"` oppure `"source-changed"`. La durata può essere da 1 a 3600 secondi. Il ricevitore scarica direttamente il media.
+
+Il controllo avviene sull’istanza AVTransport condivisa. Usa un ricevitore di prova dedicato e lascia in esecuzione la CLI fino all’esito finale. Vedi i [limiti e la procedura di verifica](docs/spikes/003-dlna-avtransport.md#riproduzione-sperimentale).
 
 ## Compilare la CLI
 
