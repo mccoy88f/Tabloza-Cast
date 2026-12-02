@@ -6,3 +6,4 @@ publish.workspace = true
 
 [dependencies]
 serde = { version = "=1.0.228", features = ["derive"] }
+url = "=2.5.7"

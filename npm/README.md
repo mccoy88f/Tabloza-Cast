@@ -1,0 +1,54 @@
+# UnyCast for Node.js and Electron
+
+UnyCast discovers media receivers on a local network and exposes controls to the host application. The host chooses how to present receivers and which endpoint to use. The addon requires Node.js 22 or later. Load it in Electron's main or utility process.
+
+| Protocol | Discovery | Playback |
+|---|---|---|
+| Google Cast | IPv4 mDNS | Experimental HTTP(S) media via the Default Media Receiver |
+| DLNA | IPv4 SSDP | Experimental HTTP(S) media via AVTransport |
+| AirPlay | IPv4 mDNS | Discovery only |
+
+## Use an endpoint selected by the host
+
+```js
+import { discover, options, probeMedia, play } from '@tabloza/unycast';
+
+const snapshot = await discover({ timeoutMs: 4000 });
+const candidates = snapshot.devices.flatMap((device) =>
+  options(device, 'media')
+    .filter((option) => option.support !== 'unsupported')
+    .map(({ endpoint }) => ({ name: device.name, endpoint })),
+);
+
+// Present candidates in your application and use the exact endpoint selected.
+async function startSelected(endpoint, mediaUrl) {
+  await probeMedia(endpoint);
+  return play(endpoint, { url: mediaUrl, mimeType: 'video/mp4' });
+}
+```
+
+Use `session.status()` to query playback and `session.stop()` to stop it. Retain the session handle until stop completes. Releasing it performs no network I/O. Use a media URL the receiver can fetch directly. A successful probe confirms the control channel. Codec and file support depend on the receiver.
+
+Discovery reports individual provider errors in `snapshot.errors` and keeps the devices found by successful providers. Playback and probe failures reject with `error.code` and `error.message`. Other supported entry points include CommonJS `require('@tabloza/unycast')` and the exported TypeScript types.
+
+## Monitor discovery
+
+```js
+import { watch } from '@tabloza/unycast';
+
+const monitor = watch({ scanTimeoutMs: 4000, intervalMs: 2000 });
+try {
+  const snapshot = await monitor.next(8000);
+  // A null result means the wait expired or the monitor was stopped.
+} finally {
+  await monitor.stop();
+}
+```
+
+The monitor returns the latest completed snapshot. Stopping wakes pending readers and waits for the current scan to close. In Electron, pass discovery results and locally assigned session IDs through IPC. Keep the native session handles in the process that owns the addon.
+
+## Platform packages
+
+The package uses an optional native package for each target: macOS and Windows on x64 and arm64, and Linux glibc and musl on x64 and arm64. Keep optional dependencies enabled during install. A release must provide the platform package at the same version as this package.
+
+Use Google Cast on a trusted LAN with explicitly selected receivers. The experimental Cast TLS connection does not authenticate receiver identity. Use media links without credentials or secret tokens. DLNA controllers share AVTransport state, and two controllers using the same URL can be indistinguishable.

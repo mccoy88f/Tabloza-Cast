@@ -1,0 +1,42 @@
+{
+  "name": "@tabloza/unycast",
+  "version": "0.1.0",
+  "description": "LAN receiver discovery and media sessions for Node.js and Electron",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./index.cjs",
+  "types": "./index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
+      },
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
+      }
+    }
+  },
+  "files": [
+    "index.cjs",
+    "index.mjs",
+    "index.d.cts",
+    "index.d.mts"
+  ],
+  "scripts": {
+    "artifacts": "node scripts/artifacts.mjs"
+  },
+  "optionalDependencies": {
+    "@tabloza/unycast-darwin-arm64": "0.1.0",
+    "@tabloza/unycast-darwin-x64": "0.1.0",
+    "@tabloza/unycast-linux-arm64-gnu": "0.1.0",
+    "@tabloza/unycast-linux-arm64-musl": "0.1.0",
+    "@tabloza/unycast-linux-x64-gnu": "0.1.0",
+    "@tabloza/unycast-linux-x64-musl": "0.1.0",
+    "@tabloza/unycast-win32-arm64": "0.1.0",
+    "@tabloza/unycast-win32-x64": "0.1.0"
+  }
+}

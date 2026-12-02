@@ -5,3 +5,9 @@ Il workspace usa mdns-sd (MIT OR Apache-2.0), serde e serde_json (MIT OR Apache-
 La sonda DLNA integra ureq, roxmltree e url, ciascuno con licenza MIT OR Apache-2.0. Le versioni e l’utilizzo sono descritti nel [rapporto AVTransport](docs/spikes/003-dlna-avtransport.md).
 
 La CLI usa [ctrlc 3.5.1](https://github.com/Detegr/rust-ctrlc/tree/c619fb2dd196228b193cb2f2762baac51f97c1d9) (MIT OR Apache-2.0) per gestire Ctrl+C durante la riproduzione DLNA.
+
+Il provider Google Cast usa [rustls](https://github.com/rustls/rustls) (Apache-2.0 OR ISC OR MIT, con il backend crittografico ring) per TLS e [Prost](https://github.com/tokio-rs/prost) (Apache-2.0) per i messaggi Protobuf. La struttura dei frame Cast v2 segue la [definizione Chromium](https://chromium.googlesource.com/chromium/src/+/main/components/media_router/common/providers/cast/channel/proto/cast_channel.proto).
+
+I test Google Cast usano [rcgen](https://github.com/rustls/rcgen) (MIT OR Apache-2.0) per generare il certificato del ricevitore simulato.
+
+Il binding Node.js ed Electron usa [NAPI‑RS](https://github.com/napi-rs/napi-rs) (MIT), con il runtime Tokio (MIT) per spostare le operazioni di rete fuori dal thread JavaScript.

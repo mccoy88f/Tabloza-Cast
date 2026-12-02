@@ -4,10 +4,12 @@
 
 | Area | Stato | Evidenza |
 | --- | --- | --- |
-| Core Rust | Iniziale | Modelli di dispositivo, endpoint e capacità, con errori tipizzati per la discovery. |
-| Discovery Google Cast | Implementata, hardware `not-tested` | Snapshot mDNS IPv4 con durata fissa nella CLI, raccolta endpoint e gestione rimozione. Tre test su dati ed eventi simulati. |
+| API Rust | Disponibile | Il crate `unycast` espone ricerca, snapshot periodici, scelta dell’endpoint, sonda e sessioni media. |
+| Discovery Google Cast | Verificata sulla LAN | La CLI rileva la BRAVIA e i ricevitori Google Home via mDNS IPv4. |
 | SSDP / DLNA | Discovery, sonda e riproduzione sperimentale implementate, hardware `not-tested` | Test UDP e SOAP su loopback, inclusi avvio, metadati DIDL-Lite, stop idempotente e cambio sorgente. |
-| Casting e sessioni | Parziale | Media DLNA sperimentale e prototipo pagina evento Chrome. AirPlay, integrazione Electron e session manager comuni restano aperti. |
+| Google Cast media | Sperimentale | Sonda verificata sulla BRAVIA. Il ciclo LOAD, stato e STOP è coperto da una prova TLS su loopback. |
+| AirPlay | Discovery mDNS IPv4 | Rilevato il ricevitore del Mac. La riproduzione e il mirroring AirPlay restano aperti. |
+| npm ed Electron | Binding e pipeline disponibili | Il pacchetto espone ESM, CommonJS e TypeScript. La [guida di integrazione](integrazione.md) descrive compilazione, installazione e IPC. |
 
 Verifica locale su Linux x86_64 con Rust 1.91.1. Formattazione, Clippy, build con lockfile e tre test passati. La CLI ha chiuso correttamente la finestra di ricerca e prodotto un array JSON vuoto nel cloud. La scadenza TTL sulla rete reale e il supporto su Windows, macOS e TV restano da verificare.
 
@@ -30,3 +32,11 @@ Su Linux x86_64 sono passati formattazione, Clippy, 15 test Rust e 5 JavaScript.
 ## Metadati DLNA e stop anticipato
 
 Su Linux x86_64 sono passati formattazione, Clippy, 17 test Rust e 5 JavaScript. La build release ha inviato DIDL-Lite a un ricevitore simulato e ha restituito `"stopped"` prima della scadenza dopo SIGINT. La gestione del tasto Ctrl+C su Windows e la riproduzione su una TV fisica restano da verificare.
+
+## API di integrazione e sessioni Google Cast
+
+Su macOS arm64, la discovery combinata ha rilevato Google Cast e AirPlay sulla LAN. La sonda Cast ha raggiunto la Sony KD‑65XE8596. La prova di riproduzione ha restituito `SessionConflict` perché la TV riportava Spotify come app attiva. Il provider ha preservato la sessione esistente. La riproduzione DLNA su hardware resta da verificare su un ricevitore che annunci AVTransport.
+
+## Pacchetto npm
+
+Gli archivi locali di `@tabloza/unycast` hanno superato installazione, import ESM e CommonJS, discovery, arresto del monitor e un ciclo DLNA simulato su macOS arm64 e Linux arm64 con glibc e musl. Le dichiarazioni TypeScript sono state compilate in modalità NodeNext con entrambi i formati di modulo. Il pacchetto installato su macOS ha rilevato la BRAVIA e raggiunto il suo servizio Google Cast. Gli altri target e l’esecuzione in Electron restano da verificare. Il pacchetto resta da pubblicare sul registro npm.

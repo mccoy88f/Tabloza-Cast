@@ -1,6 +1,8 @@
-//! Bounded snapshots of Google Cast DNS-SD advertisements.
+//! Bounded snapshots of Google Cast, DLNA and AirPlay advertisements.
 
+mod snapshot;
 mod ssdp;
+pub use snapshot::{DiscoveryFailure, DiscoverySnapshot, discover_all};
 pub use ssdp::discover_dlna;
 
 use cast_core::{Capability, CastError, Device, Endpoint, ErrorCode, Mode, Protocol, Support};
@@ -10,17 +12,33 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 const CAST_SERVICE: &str = "_googlecast._tcp.local.";
+const AIRPLAY_SERVICE: &str = "_airplay._tcp.local.";
 const MAX_DEVICES: usize = 256;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Browse for the supplied duration and return the advertisements still present.
 pub fn discover_google_cast(timeout: Duration) -> Result<Vec<Device>, CastError> {
+    discover_mdns(CAST_SERVICE, timeout, device_from_service)
+}
+
+/// Browse for AirPlay receiver advertisements.
+pub fn discover_airplay(timeout: Duration) -> Result<Vec<Device>, CastError> {
+    discover_mdns(AIRPLAY_SERVICE, timeout, airplay_from_service)
+}
+
+type ServiceParser = fn(&ResolvedService) -> Option<Device>;
+
+fn discover_mdns(
+    service_type: &str,
+    timeout: Duration,
+    parse: ServiceParser,
+) -> Result<Vec<Device>, CastError> {
     let daemon = ServiceDaemon::new().map_err(|_| CastError {
         code: ErrorCode::DiscoveryDenied,
         message: "Impossibile avviare la discovery mDNS.",
     })?;
 
-    let result = browse(&daemon, timeout);
+    let result = browse(&daemon, service_type, timeout, parse);
     let shutdown = daemon
         .shutdown()
         .ok()
@@ -37,10 +55,15 @@ pub fn discover_google_cast(timeout: Duration) -> Result<Vec<Device>, CastError>
     })
 }
 
-fn browse(daemon: &ServiceDaemon, timeout: Duration) -> Result<Vec<Device>, CastError> {
-    let events = daemon.browse(CAST_SERVICE).map_err(|_| CastError {
+fn browse(
+    daemon: &ServiceDaemon,
+    service_type: &str,
+    timeout: Duration,
+    parse: ServiceParser,
+) -> Result<Vec<Device>, CastError> {
+    let events = daemon.browse(service_type).map_err(|_| CastError {
         code: ErrorCode::DiscoveryDenied,
-        message: "Impossibile avviare la ricerca dei ricevitori Google Cast.",
+        message: "Impossibile avviare la ricerca mDNS dei ricevitori.",
     })?;
     let started = Instant::now();
     let mut devices = BTreeMap::new();
@@ -51,7 +74,7 @@ fn browse(daemon: &ServiceDaemon, timeout: Duration) -> Result<Vec<Device>, Cast
             break;
         }
         match events.recv_timeout(remaining) {
-            Ok(event) => apply_event(&mut devices, event),
+            Ok(event) => apply_event(&mut devices, event, parse),
             Err(mdns_sd::RecvTimeoutError::Timeout) => break,
             Err(mdns_sd::RecvTimeoutError::Disconnected) => {
                 return Err(CastError {
@@ -65,12 +88,12 @@ fn browse(daemon: &ServiceDaemon, timeout: Duration) -> Result<Vec<Device>, Cast
     Ok(devices.into_values().collect())
 }
 
-fn apply_event(devices: &mut BTreeMap<String, Device>, event: ServiceEvent) {
+fn apply_event(devices: &mut BTreeMap<String, Device>, event: ServiceEvent, parse: ServiceParser) {
     match event {
         ServiceEvent::ServiceResolved(service) => {
             let key = service.get_fullname().to_ascii_lowercase();
             if devices.len() < MAX_DEVICES || devices.contains_key(&key) {
-                if let Some(device) = device_from_service(&service) {
+                if let Some(device) = parse(&service) {
                     devices.insert(key, device);
                 } else {
                     devices.remove(&key);
@@ -99,6 +122,43 @@ fn device_from_record(
     port: u16,
     addresses: impl IntoIterator<Item = Ipv4Addr>,
 ) -> Option<Device> {
+    mdns_device(
+        Protocol::GoogleCast,
+        "google-cast",
+        fullname,
+        name,
+        port,
+        addresses,
+        &[Mode::Web, Mode::Media, Mode::Mirror],
+    )
+}
+
+fn airplay_from_service(service: &ResolvedService) -> Option<Device> {
+    let fullname = service.get_fullname();
+    let name = fullname
+        .to_ascii_lowercase()
+        .strip_suffix(&format!(".{AIRPLAY_SERVICE}"))
+        .and_then(|instance| fullname.get(..instance.len()));
+    mdns_device(
+        Protocol::AirPlay,
+        "air-play",
+        fullname,
+        name,
+        service.get_port(),
+        service.get_addresses_v4(),
+        &[Mode::Media, Mode::Mirror],
+    )
+}
+
+fn mdns_device(
+    protocol: Protocol,
+    prefix: &str,
+    fullname: &str,
+    name: Option<&str>,
+    port: u16,
+    addresses: impl IntoIterator<Item = Ipv4Addr>,
+    modes: &[Mode],
+) -> Option<Device> {
     let mut addresses: Vec<Ipv4Addr> = addresses
         .into_iter()
         .filter(|address| {
@@ -111,7 +171,7 @@ fn device_from_record(
         return None;
     }
 
-    let id = format!("google-cast:{}", fullname.to_ascii_lowercase());
+    let id = format!("{prefix}:{}", fullname.to_ascii_lowercase());
     let name = name
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(fullname)
@@ -121,13 +181,13 @@ fn device_from_record(
         .map(|ip| {
             let address = SocketAddr::from((ip, port));
             Endpoint {
-                protocol: Protocol::GoogleCast,
+                protocol,
                 id: format!("{id}:{address}"),
                 address,
                 description_url: None,
-                capabilities: [Mode::Web, Mode::Media, Mode::Mirror]
-                    .into_iter()
-                    .map(|mode| Capability {
+                capabilities: modes
+                    .iter()
+                    .map(|&mode| Capability {
                         mode,
                         support: Support::Unknown,
                         audio: None,
@@ -183,6 +243,7 @@ mod tests {
         apply_event(
             &mut devices,
             ServiceEvent::ServiceRemoved(CAST_SERVICE.to_owned(), FULLNAME.to_ascii_uppercase()),
+            device_from_service,
         );
         assert!(devices.is_empty());
     }

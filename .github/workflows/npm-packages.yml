@@ -1,0 +1,80 @@
+name: npm packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/npm-packages.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/**'
+      - 'npm/**'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, target: aarch64-apple-darwin, arch: arm64, suffix: darwin-arm64 }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, arch: x64, suffix: darwin-x64 }
+          - { runner: windows-11-arm, target: aarch64-pc-windows-msvc, arch: arm64, suffix: win32-arm64 }
+          - { runner: windows-2022, target: x86_64-pc-windows-msvc, arch: x64, suffix: win32-x64 }
+          - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, arch: arm64, suffix: linux-arm64-gnu }
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, arch: x64, suffix: linux-x64-gnu }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, arch: arm64, suffix: linux-arm64-musl, alpine: true }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, arch: x64, suffix: linux-x64-musl, alpine: true }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        if: ${{ !matrix.alpine }}
+        with:
+          node-version: '22'
+          architecture: ${{ matrix.arch }}
+      - name: Build, pack and test the native addon
+        if: ${{ !matrix.alpine }}
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          rustup target add ${{ matrix.target }}
+          npm --prefix npm run artifacts -- ${{ matrix.target }}
+      - name: Build, pack and test in Alpine
+        if: ${{ matrix.alpine }}
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace rust:1.91.1-alpine sh -ec '
+            apk add --no-cache build-base nodejs npm
+            rustup target add "$1"
+            npm --prefix npm run artifacts -- "$1"
+          ' sh '${{ matrix.target }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-native-${{ matrix.suffix }}
+          path: target/npm/artifacts/${{ matrix.target }}/tabloza-unycast-${{ matrix.suffix }}-*.tgz
+          if-no-files-found: error
+
+  distribution:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: npm-native-*
+          merge-multiple: true
+          path: target/npm/distribution
+      - name: Pack the portable package
+        run: npm pack ./npm --ignore-scripts --pack-destination target/npm/distribution
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unycast-npm-distribution
+          path: target/npm/distribution/*.tgz
+          if-no-files-found: error

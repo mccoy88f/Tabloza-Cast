@@ -1,9 +1,14 @@
 //! Framework-independent models for discovery and casting.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+mod media;
+pub use media::{MediaSource, PlaybackState, StopOutcome};
+#[doc(hidden)]
+pub use media::{parse_media_url, valid_media_mime};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
     GoogleCast,
@@ -14,7 +19,7 @@ pub enum Protocol {
     WebRtc,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
     Web,
@@ -22,7 +27,7 @@ pub enum Mode {
     Mirror,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Support {
     Supported,
@@ -31,14 +36,14 @@ pub enum Support {
     Unsupported,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Capability {
     pub mode: Mode,
     pub support: Support,
     pub audio: Option<bool>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Endpoint {
     pub protocol: Protocol,
     pub id: String,
@@ -48,7 +53,7 @@ pub struct Endpoint {
     pub capabilities: Vec<Capability>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -68,7 +73,7 @@ pub enum ErrorCode {
     Internal,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct CastError {
     pub code: ErrorCode,
     pub message: &'static str,

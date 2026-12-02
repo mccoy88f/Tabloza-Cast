@@ -1,6 +1,7 @@
 //! AVTransport commands for a user-selected DLNA MediaRenderer.
 
-use cast_core::{CastError, ErrorCode};
+pub use cast_core::StopOutcome;
+use cast_core::{CastError, ErrorCode, PlaybackState, parse_media_url, valid_media_mime};
 use roxmltree::{Document, Node, ParsingOptions};
 use serde::Serialize;
 use std::time::Duration;
@@ -45,7 +46,7 @@ fn start_playback(
     media_url: &str,
     mime_type: Option<&str>,
 ) -> Result<Playback, CastError> {
-    let source = media_source(media_url)?;
+    let source = parse_media_url(media_url)?;
     let uri = escape_xml(source.as_str());
     let metadata = mime_type
         .map(|mime| media_metadata(&uri, mime))
@@ -84,15 +85,33 @@ pub struct Playback {
     stopped: Option<StopOutcome>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StopOutcome {
-    Stopped,
-    AlreadyIdle,
-    SourceChanged,
-}
-
 impl Playback {
+    /// Query the playback started by this handle.
+    pub fn status(&self) -> Result<PlaybackState, CastError> {
+        if let Some(outcome) = self.stopped {
+            return Ok(match outcome {
+                StopOutcome::SourceChanged => PlaybackState::SourceChanged,
+                _ => PlaybackState::Idle,
+            });
+        }
+        let info = self.transport.info()?;
+        if info.status == "ERROR_OCCURRED" {
+            return Ok(PlaybackState::Failed);
+        }
+        if info.idle() {
+            return Ok(PlaybackState::Idle);
+        }
+        if !self.transport.has_source(&self.source)? {
+            return Ok(PlaybackState::SourceChanged);
+        }
+        Ok(match info.state.as_str() {
+            "PLAYING" => PlaybackState::Playing,
+            "PAUSED_PLAYBACK" => PlaybackState::Paused,
+            "TRANSITIONING" => PlaybackState::Loading,
+            _ => PlaybackState::Unknown,
+        })
+    }
+
     /// Stop once, provided the renderer still reports the same active media URL.
     pub fn stop(&mut self) -> Result<StopOutcome, CastError> {
         if let Some(outcome) = self.stopped {
@@ -180,24 +199,6 @@ impl Transport {
     }
 }
 
-fn media_source(raw: &str) -> Result<Url, CastError> {
-    Url::parse(raw)
-        .ok()
-        .filter(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.host().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.fragment().is_none()
-                && url.port() != Some(0)
-                && url.as_str().len() <= 8192
-        })
-        .ok_or(CastError {
-            code: ErrorCode::InvalidSource,
-            message: "Serve un URL media HTTP o HTTPS senza credenziali integrate.",
-        })
-}
-
 fn escape_xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -206,21 +207,16 @@ fn escape_xml(value: &str) -> String {
 }
 
 fn media_metadata(escaped_uri: &str, mime_type: &str) -> Result<String, CastError> {
-    let (kind, subtype) = mime_type.split_once('/').unwrap_or(("", ""));
-    let class = match kind {
-        "audio" => "object.item.audioItem",
-        "image" => "object.item.imageItem",
-        "video" => "object.item.videoItem",
-        _ => return Err(invalid_mime()),
-    };
-    if subtype.is_empty()
-        || mime_type.len() > 127
-        || !subtype
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'+' | b'.' | b'_'))
-    {
+    if !valid_media_mime(mime_type) {
         return Err(invalid_mime());
     }
+    let class = if mime_type.starts_with("audio/") {
+        "object.item.audioItem"
+    } else if mime_type.starts_with("image/") {
+        "object.item.imageItem"
+    } else {
+        "object.item.videoItem"
+    };
 
     let didl = format!(
         r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="1" parentID="0" restricted="1"><dc:title>UnyCast</dc:title><upnp:class>{class}</upnp:class><res protocolInfo="http-get:*:{mime_type}:*">{escaped_uri}</res></item></DIDL-Lite>"#
