@@ -10,5 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 cast-core = { path = "../cast-core" }
+cast-dlna = { path = "../cast-dlna" }
 cast-discovery = { path = "../cast-discovery" }
+serde = "=1.0.228"
 serde_json = "=1.0.150"

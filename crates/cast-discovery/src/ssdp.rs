@@ -117,7 +117,8 @@ fn parse_response(packet: &[u8], source: Ipv4Addr) -> Option<Device> {
     }
 
     // Only the sender's numeric IPv4 endpoint is surfaced. No LOCATION fetch is performed.
-    let authority = location?.strip_prefix("http://")?.split('/').next()?;
+    let location = location?;
+    let authority = location.strip_prefix("http://")?.split('/').next()?;
     let (host, port) = match authority.split_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().ok()?),
         None => (authority, 80),
@@ -134,6 +135,7 @@ fn parse_response(packet: &[u8], source: Ipv4Addr) -> Option<Device> {
             id: id.clone(),
             protocol: Protocol::Dlna,
             address,
+            description_url: Some(location.to_owned()),
             capabilities: vec![Capability {
                 mode: Mode::Media,
                 support: Support::Unknown,
@@ -167,6 +169,10 @@ mod tests {
             SocketAddr::from((source, 8080))
         );
         assert_eq!(device.endpoints[0].protocol, Protocol::Dlna);
+        assert_eq!(
+            device.endpoints[0].description_url.as_deref(),
+            Some("http://192.168.1.5:8080/desc.xml")
+        );
         assert_eq!(
             device.endpoints[0].capabilities[0].support,
             Support::Unknown

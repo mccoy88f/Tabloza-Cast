@@ -20,6 +20,14 @@ cargo run --locked -p cast-cli -- discover --json --protocol dlna
 
 La ricerca SSDP usa l’interfaccia IPv4 predefinita e mostra solo i ricevitori che annunciano un indirizzo HTTP numerico corrispondente al mittente. Lo snapshot contiene l’endpoint annunciato. La riproduzione DLNA richiede ancora l’integrazione AVTransport.
 
+Per interrogare AVTransport, seleziona un ricevitore e passa il suo campo `description_url`:
+
+```sh
+cargo run --locked -p cast-cli -- dlna probe http://192.168.1.20:8080/description.xml --json
+```
+
+La sonda restituisce stato, esito e velocità dichiarati dal ricevitore. Accetta URL HTTP con IP locale e interroga il servizio AVTransport sullo stesso host e sulla stessa porta del descrittore.
+
 ## Compilare la CLI
 
 ```sh

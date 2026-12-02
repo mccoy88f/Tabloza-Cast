@@ -43,6 +43,8 @@ pub struct Endpoint {
     pub protocol: Protocol,
     pub id: String,
     pub address: SocketAddr,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description_url: Option<String>,
     pub capabilities: Vec<Capability>,
 }
 
@@ -59,6 +61,8 @@ pub enum ErrorCode {
     NetworkUnreachable,
     Timeout,
     UnsupportedMode,
+    InvalidEndpoint,
+    ReceiverRejected,
     Internal,
 }
 

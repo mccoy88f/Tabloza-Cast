@@ -124,6 +124,7 @@ fn device_from_record(
                 protocol: Protocol::GoogleCast,
                 id: format!("{id}:{address}"),
                 address,
+                description_url: None,
                 capabilities: [Mode::Web, Mode::Media, Mode::Mirror]
                     .into_iter()
                     .map(|mode| Capability {

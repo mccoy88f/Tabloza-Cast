@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Core Rust | Iniziale | Modelli di dispositivo, endpoint e capacità, con errori tipizzati per la discovery. |
 | Discovery Google Cast | Implementata, hardware `not-tested` | Snapshot mDNS IPv4 con durata fissa nella CLI, raccolta endpoint e gestione rimozione. Tre test su dati ed eventi simulati. |
-| SSDP / DLNA | Discovery IPv4 implementata, hardware `not-tested` | Fixture del parser e prova UDP su loopback. Controllo AVTransport e compatibilità fisica da verificare. |
+| SSDP / DLNA | Discovery e sonda AVTransport implementate, hardware `not-tested` | Fixture del parser, prova UDP e scambio SOAP su loopback. Riproduzione e compatibilità fisica da verificare. |
 | Casting e sessioni | Da implementare | Riproduzione, AirPlay, Electron e pagina evento ancora assenti. |
 
 Verifica locale su Linux x86_64 con Rust 1.91.1. Formattazione, Clippy, build con lockfile e tre test passati. La CLI ha chiuso correttamente la finestra di ricerca e prodotto un array JSON vuoto nel cloud. La scadenza TTL sulla rete reale e il supporto su Windows, macOS e TV restano da verificare.
