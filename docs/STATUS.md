@@ -11,7 +11,7 @@
 
 Verifica locale su Linux x86_64 con Rust 1.91.1. Formattazione, Clippy, build con lockfile e tre test passati. La CLI ha chiuso correttamente la finestra di ricerca e prodotto un array JSON vuoto nel cloud. La scadenza TTL sulla rete reale e il supporto su Windows, macOS e TV restano da verificare.
 
-Il repository GitHub esistente è `mccoy88f/Tabloza-Cast`. La licenza MIT è proposta e resta da confermare il titolare per l’avviso di copyright.
+Il repository GitHub esistente è `mccoy88f/Tabloza-UnyCast`. La licenza MIT è proposta e resta da confermare il titolare per l’avviso di copyright.
 
 ## Prototipo pagina evento
 

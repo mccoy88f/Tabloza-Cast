@@ -1,6 +1,6 @@
-# Tabloza Cast
+# Tabloza UnyCast
 
-Tabloza Cast è una libreria multipiattaforma in sviluppo per trovare ricevitori sulla LAN e controllare il casting da un’applicazione. Tabloza Companion è il primo host di riferimento. Il core Rust è utilizzabile indipendentemente da Companion.
+Tabloza UnyCast è una libreria multipiattaforma in sviluppo per trovare ricevitori sulla LAN e controllare il casting da un’applicazione. Tabloza Companion è il primo host di riferimento. Il core Rust è utilizzabile indipendentemente da Companion.
 
 ## Provare la discovery
 

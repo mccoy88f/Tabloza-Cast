@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "Uso: tabloza-cast discover --json | tabloza-cast --help";
+const USAGE: &str = "Uso: unycast discover --json | unycast --help";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
