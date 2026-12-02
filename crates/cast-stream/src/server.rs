@@ -3,7 +3,7 @@
 use crate::{Shared, is_lan};
 use cast_core::{CastError, ErrorCode};
 use std::io::{Read, Write};
-use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
@@ -15,10 +15,9 @@ pub(crate) fn spawn(
     shared: Arc<Shared>,
     token: String,
 ) -> Result<(u16, JoinHandle<()>), CastError> {
-    // Dual-stack where available, IPv4 otherwise.
-    let listener = TcpListener::bind((Ipv6Addr::UNSPECIFIED, 0))
-        .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
-        .map_err(|_| failed())?;
+    // IPv4 on every interface: receivers are discovered over IPv4. A dual-stack IPv6 socket
+    // would not accept IPv4 clients on Windows, where IPV6_V6ONLY is on by default.
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| failed())?;
     listener.set_nonblocking(true).map_err(|_| failed())?;
     let port = listener.local_addr().map_err(|_| failed())?.port();
     let handle = thread::Builder::new()
