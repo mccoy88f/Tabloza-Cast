@@ -154,7 +154,9 @@ impl Connection {
     ) -> Result<Response, CastError> {
         let (content_type, content) = body.unwrap_or(("", b""));
         let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nUser-Agent: {USER_AGENT}\r\nX-Apple-Session-ID: {session}\r\nContent-Length: {}\r\n",
+            "{method} {path} HTTP/1.1\r\nUser-Agent: {USER_AGENT}\r\nX-Apple-Client-Name: {}\r\nX-Apple-Device-ID: {}\r\nX-Apple-Session-ID: {session}\r\nContent-Length: {}\r\n",
+            cast_core::SENDER_NAME,
+            device_id(),
             content.len()
         );
         if !content_type.is_empty() {
@@ -240,6 +242,20 @@ fn plist_value<'a>(plist: &'a str, name: &str) -> Option<&'a str> {
     let tag_end = open.find('>')?;
     let value = &open[tag_end + 1..];
     value.split('<').next().map(str::trim)
+}
+
+/// Sender identifier for the life of the process (receivers use it to recognise the sender).
+fn device_id() -> &'static str {
+    use std::sync::OnceLock;
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        use ring::rand::{SecureRandom, SystemRandom};
+        let mut b = [0u8; 6];
+        let _ = SystemRandom::new().fill(&mut b);
+        b[0] = (b[0] | 0x02) & 0xFE; // locally administered, unicast
+        let parts: Vec<String> = b.iter().map(|x| format!("{x:02X}")).collect();
+        parts.join(":")
+    })
 }
 
 fn new_session_id() -> Result<String, CastError> {

@@ -88,7 +88,7 @@ Con l'HLS il ricevitore parte `start_behind` segmenti dietro la diretta (`EXT-X-
 
 `play` e `mirror` funzionano anche sugli endpoint AirPlay che accettano video da URL senza abbinamento (Apple TV meno recenti, app ricevitore come quelle per Android TV). La libreria usa l'API HTTP di AirPlay: `POST /play` con l'URL, `GET /playback-info` per lo stato e `POST /stop`, su una sola connessione tenuta aperta per tutta la riproduzione, perché alcuni ricevitori fermano il video quando il mittente si scollega. Per il live `mirror` passa la playlist HLS con partenza un segmento dietro la diretta: con segmenti da 0,5 s (keyframe ogni 0,5 s) il ritardo misurato è di circa 2 s.
 
-I ricevitori che richiedono l'abbinamento (AirPlay 2, Apple TV recenti) rispondono 403 o 470: la libreria restituisce `ReceiverRejected`. La discovery legge `features` e `pw` dal record TXT e segna come non supportati i ricevitori senza video/HLS o con password. La duplicazione dello schermo AirPlay richiede FairPlay di Apple e non è disponibile.
+I ricevitori che richiedono l'abbinamento (AirPlay 2, Apple TV recenti) rispondono 403 o 470: la libreria restituisce `ReceiverRejected`. La discovery legge `features` dal record TXT e segna come non supportati i ricevitori senza video/HLS; `pw=true` non basta a escluderli, perché le app ricevitore proteggono con il PIN solo la duplicazione. Abbinamento e sessione AirPlay 2 sono in lavorazione nel ramo `airplay2-session`. La duplicazione dello schermo AirPlay richiede FairPlay di Apple e non è disponibile.
 
 ## Discovery e disponibilità
 

@@ -148,8 +148,8 @@ fn airplay_from_service(service: &ResolvedService) -> Option<Device> {
         service.get_addresses_v4(),
         &[Mode::Media, Mode::Mirror],
     )?;
-    // Video from a URL needs the Video (bit 0) and HTTP Live Streams (bit 4) features and no
-    // password. Unknown when the receiver does not announce its features.
+    // Video from a URL needs the Video (bit 0) and HTTP Live Streams (bit 4) features.
+    // Unknown when the receiver does not announce its features.
     let usable = airplay_video_support(
         service.get_property_val_str("features"),
         service.get_property_val_str("pw"),
@@ -164,9 +164,9 @@ fn airplay_from_service(service: &ResolvedService) -> Option<Device> {
 
 /// Support for AirPlay video from a URL, from the `features` and `pw` TXT records.
 fn airplay_video_support(features: Option<&str>, password: Option<&str>) -> Support {
-    if password.is_some_and(|pw| pw.eq_ignore_ascii_case("true") || pw == "1") {
-        return Support::Unsupported;
-    }
+    // A password (`pw=true`) does not settle it: receiver apps keep accepting video from a URL
+    // and protect only mirroring. The play attempt decides.
+    let _ = password;
     let Some(low) = features.and_then(|f| f.split(',').next()).and_then(|f| {
         u64::from_str_radix(
             f.trim().trim_start_matches("0x").trim_start_matches("0X"),
@@ -247,7 +247,7 @@ mod tests {
         );
         assert_eq!(
             f(Some("0x5A7FFEF7,0x400"), Some("true")),
-            super::Support::Unsupported
+            super::Support::Unknown
         );
         assert_eq!(f(Some("0x2"), None), super::Support::Unsupported);
         assert_eq!(f(None, None), super::Support::Unknown);

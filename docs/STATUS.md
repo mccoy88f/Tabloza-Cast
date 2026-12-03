@@ -81,3 +81,10 @@ Nuovo crate `cast-airplay`: video da URL con l'API HTTP di AirPlay (`POST /play`
 
 Prova del 3 dicembre 2026 sull'app «Android AirPlay» della BRAVIA (si presenta come AppleTV3,2, senza password): orologio dal vivo con `mirror`, segmenti da 0,5 s, **circa 2,5 s di ritardo**, audio corretto, stop accettato. La duplicazione dello schermo AirPlay richiede FairPlay e resta esclusa.
 
+## Nome del mittente e app AirPlay con PIN (3 dicembre 2026)
+
+- La libreria si presenta come «Tabloza UnyCast»: `X-Apple-Client-Name` e `X-Apple-Device-ID` su AirPlay (il nome compare nei popup di macOS), `userAgent` nel `CONNECT` di Google Cast. Costante `cast_core::SENDER_NAME`.
+- Discovery AirPlay: `pw=true` non segna più il ricevitore come non supportato. L'app «Android AirPlay» con «require PIN» attivo accetta comunque il video da URL (PIN solo per la duplicazione): diretta provata, 143 segmenti scaricati.
+- Riprova sulla BRAVIA: app AirPlay (file, 16 segmenti) e Google Cast (Cast Streaming, 938 fotogrammi, Spotify sostituito con consenso).
+- AirPlay 2 (abbinamento con PIN e di passaggio, pair-verify, canale cifrato, sessione con orologio NTP): ramo `airplay2-session`, note in `docs/airplay2-sessione.md` di quel ramo. Sul Mac il video da URL non parte (stesso limite di pyatv).
+

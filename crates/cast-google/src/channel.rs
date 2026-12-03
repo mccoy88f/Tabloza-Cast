@@ -95,7 +95,7 @@ impl Channel {
         self.send(
             CONNECTION,
             destination,
-            json!({"type": "CONNECT"}),
+            json!({"type": "CONNECT", "userAgent": cast_core::SENDER_NAME, "origin": {}}),
             Instant::now() + TIMEOUT,
         )
     }

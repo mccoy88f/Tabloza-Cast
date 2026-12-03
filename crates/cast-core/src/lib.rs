@@ -60,6 +60,9 @@ pub struct Device {
     pub endpoints: Vec<Endpoint>,
 }
 
+/// Name the library announces to receivers (shown by TVs and by macOS in its prompts).
+pub const SENDER_NAME: &str = "Tabloza UnyCast";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum ErrorCode {
     DiscoveryDenied,
