@@ -173,16 +173,30 @@ fn airplay_from_service(service: &ResolvedService) -> Option<Device> {
     )?;
     // Video from a URL needs the Video (bit 0) and HTTP Live Streams (bit 4) features.
     // Unknown when the receiver does not announce its features.
-    let usable = airplay_video_support(
-        service.get_property_val_str("features"),
-        service.get_property_val_str("pw"),
-    );
+    let usable = if airplay2(service.get_property_val_str("srcvers")) {
+        Support::Unsupported
+    } else {
+        airplay_video_support(
+            service.get_property_val_str("features"),
+            service.get_property_val_str("pw"),
+        )
+    };
     for endpoint in &mut device.endpoints {
         for capability in &mut endpoint.capabilities {
             capability.support = usable;
         }
     }
     Some(device)
+}
+
+/// AirPlay 2 receivers (Apple TV with tvOS 11+, Macs, TVs with AirPlay built in) announce a
+/// `srcvers` of 300 or more and require pairing, which this library does not do yet. AirPlay 1
+/// receivers (older Apple TVs, receiver apps) announce 220.x. Unknown version: not AirPlay 2.
+fn airplay2(srcvers: Option<&str>) -> bool {
+    srcvers
+        .and_then(|v| v.trim().split('.').next())
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 300)
 }
 
 /// Support for AirPlay video from a URL, from the `features` and `pw` TXT records.
@@ -298,6 +312,15 @@ mod tests {
         assert!(device.endpoints[0].capabilities.iter().all(|capability| {
             capability.support == Support::Unknown && capability.audio.is_none()
         }));
+    }
+
+    #[test]
+    fn recognises_airplay2_from_srcvers() {
+        assert!(airplay2(Some("960.13.1")));
+        assert!(airplay2(Some("366.0")));
+        assert!(!airplay2(Some("220.68")));
+        assert!(!airplay2(None));
+        assert!(!airplay2(Some("x")));
     }
 
     #[test]
