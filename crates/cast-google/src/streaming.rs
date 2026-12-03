@@ -434,15 +434,7 @@ impl Mirroring {
         let mut buffer = [0u8; 2048];
         while let Ok(size) = self.udp.recv(&mut buffer) {
             self.stats.rtcp_packets += 1;
-            let mut rest = &buffer[..size];
-            while rest.len() >= 12 {
-                let length = (usize::from(u16::from_be_bytes([rest[2], rest[3]])) + 1) * 4;
-                if length > rest.len() {
-                    break;
-                }
-                let packet = &rest[..length];
-                let media_ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
-                let (kind, fmt) = (packet[1], packet[0] & 0x1F);
+            for (kind, fmt, media_ssrc, packet) in rtcp_packets(&buffer[..size]) {
                 if kind == 206 && fmt == 15 && packet.len() >= 20 && &packet[12..16] == b"CAST" {
                     self.on_cast_feedback(media_ssrc, &packet[16..]);
                 } else if kind == 206
@@ -453,7 +445,6 @@ impl Mirroring {
                     self.keyframe_wanted = true;
                     self.stats.keyframe_requests += 1;
                 }
-                rest = &rest[length..];
             }
         }
     }
@@ -515,6 +506,26 @@ impl Mirroring {
     }
 }
 
+/// Compound RTCP packet split into (packet type, format/count, media SSRC, packet). Packets
+/// shorter than 12 bytes (receiver reports without blocks, BYE, ...) are valid RTCP but carry no
+/// media SSRC: they are skipped, never indexed.
+fn rtcp_packets(mut rest: &[u8]) -> Vec<(u8, u8, u32, &[u8])> {
+    let mut out = Vec::new();
+    while rest.len() >= 4 {
+        let length = (usize::from(u16::from_be_bytes([rest[2], rest[3]])) + 1) * 4;
+        if length > rest.len() {
+            break;
+        }
+        let packet = &rest[..length];
+        if packet.len() >= 12 {
+            let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
+            out.push((packet[1], packet[0] & 0x1F, ssrc, packet));
+        }
+        rest = &rest[length..];
+    }
+    out
+}
+
 /// AES-128-CTR over the whole frame; nonce = IV mask with the frame id XOR-ed into bytes 8..12.
 fn encrypt(key: &[u8; 16], iv_mask: &[u8; 16], frame_id: u32, data: &mut [u8]) {
     use aes::cipher::{KeyIvInit, StreamCipher};
@@ -540,6 +551,20 @@ fn unreachable() -> CastError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_compound_rtcp_without_reading_past_short_packets() {
+        // Empty receiver report (4 bytes), BYE with one SSRC (8 bytes), then a PLI (12 bytes).
+        let mut buf = vec![0x80, 201, 0, 0];
+        buf.extend([0x81, 203, 0, 1, 1, 2, 3, 4]);
+        buf.extend([0x81, 206, 0, 2, 0, 0, 0, 9, 0, 0, 0, 7]);
+        let packets = rtcp_packets(&buf);
+        assert_eq!(packets.len(), 1);
+        assert_eq!((packets[0].0, packets[0].1, packets[0].2), (206, 1, 7));
+        // Truncated or tiny input: nothing, no panic.
+        assert!(rtcp_packets(&[0x80, 201]).is_empty());
+        assert!(rtcp_packets(&[0x80, 206, 0, 9, 0, 0]).is_empty());
+    }
 
     #[test]
     fn packetises_with_cast_header_and_encrypts_per_frame() {

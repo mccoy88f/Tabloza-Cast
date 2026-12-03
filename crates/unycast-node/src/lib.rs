@@ -107,22 +107,33 @@ pub fn create_stream(segment_ms: u32, window: u32) -> Result<NodeStream> {
     })
 }
 
+/// A panic inside a synchronous napi call aborts the whole host process (Electron, Node). Turn it
+/// into a JavaScript error instead: the stream may be unusable afterwards, but the app survives.
+fn guard<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|panic| {
+        let what = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".into());
+        Err(Error::from_reason(format!("[UnyCast:Internal] {what}")))
+    })
+}
+
 #[napi]
 impl NodeStream {
     /// One H.264 access unit (Annex B). Runs on the caller thread: it only copies into memory.
     #[napi(js_name = "pushVideo")]
     pub fn push_video(&self, data: Buffer, pts_us: f64, keyframe: bool) -> Result<()> {
-        self.stream
-            .push_video(&data, micros(pts_us)?, keyframe)
-            .map_err(cast_error)
+        let pts = micros(pts_us)?;
+        guard(|| self.stream.push_video(&data, pts, keyframe).map_err(cast_error))
     }
 
     /// One or more AAC ADTS frames.
     #[napi(js_name = "pushAudio")]
     pub fn push_audio(&self, data: Buffer, pts_us: f64) -> Result<()> {
-        self.stream
-            .push_audio(&data, micros(pts_us)?)
-            .map_err(cast_error)
+        let pts = micros(pts_us)?;
+        guard(|| self.stream.push_audio(&data, pts).map_err(cast_error))
     }
 
     #[napi(js_name = "waitReady")]
