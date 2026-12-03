@@ -108,12 +108,35 @@ fn apply_event(devices: &mut BTreeMap<String, Device>, event: ServiceEvent, pars
 }
 
 fn device_from_service(service: &ResolvedService) -> Option<Device> {
-    device_from_record(
+    let mut device = device_from_record(
         service.get_fullname(),
         service.get_property_val_str("fn"),
         service.get_port(),
         service.get_addresses_v4(),
-    )
+    )?;
+    if !cast_has_video(service.get_property_val_str("ca")) {
+        mark_audio_only(&mut device);
+    }
+    Some(device)
+}
+
+/// Google Cast `ca` TXT record: bit 0 is video output. Speakers and audio groups do not set it.
+/// Unknown (no record or unreadable) counts as video, so nothing is hidden by mistake.
+fn cast_has_video(ca: Option<&str>) -> bool {
+    ca.and_then(|value| value.trim().parse::<u32>().ok())
+        .is_none_or(|bits| bits & 1 != 0)
+}
+
+/// Audio-only receiver: no web pages and no mirroring; media stays possible (audio).
+fn mark_audio_only(device: &mut Device) {
+    for endpoint in &mut device.endpoints {
+        for capability in &mut endpoint.capabilities {
+            match capability.mode {
+                Mode::Web | Mode::Mirror => capability.support = Support::Unsupported,
+                Mode::Media => capability.audio = Some(true),
+            }
+        }
+    }
 }
 
 fn device_from_record(
@@ -275,6 +298,23 @@ mod tests {
         assert!(device.endpoints[0].capabilities.iter().all(|capability| {
             capability.support == Support::Unknown && capability.audio.is_none()
         }));
+    }
+
+    #[test]
+    fn reads_cast_video_output_from_ca() {
+        assert!(cast_has_video(Some("4101")));
+        assert!(!cast_has_video(Some("2052")));
+        assert!(cast_has_video(None));
+        assert!(cast_has_video(Some("x")));
+        let mut device =
+            device_from_record(FULLNAME, None, 8009, [IP]).expect("valid advertisement");
+        mark_audio_only(&mut device);
+        let caps = &device.endpoints[0].capabilities;
+        assert!(
+            caps.iter()
+                .filter(|c| c.mode != Mode::Media)
+                .all(|c| c.support == Support::Unsupported)
+        );
     }
 
     #[test]
