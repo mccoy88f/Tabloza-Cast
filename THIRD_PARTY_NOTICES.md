@@ -18,6 +18,6 @@ Il provider Cast Streaming usa [aes](https://github.com/RustCrypto/block-ciphers
 
 Il protocollo Cast Streaming (OFFER/ANSWER, intestazione RTP Cast, cifratura dei frame, feedback RTCP) è stato implementato prendendo come riferimento il comportamento della libreria [Open Screen](https://chromium.googlesource.com/openscreen/) di Chromium (BSD-3-Clause). Nessun file di Open Screen è incluso nel repository.
 
-Fra le dipendenze transitive (`cargo metadata`) compaiono anche licenze diverse da MIT/Apache-2.0 che vanno riportate nella distribuzione dei binari: Unicode-3.0 (componenti ICU usati da `url`), BSD-3-Clause (`subtle`), ISC (`rustls-webpki`, `untrusted`, `libloading`) e MIT OR BSD-3-Clause (`if-addrs`).
+Fra le dipendenze transitive (`cargo metadata`) compaiono anche licenze diverse da MIT/Apache-2.0 che vanno riportate nella distribuzione dei binari: Unicode-3.0 (componenti ICU usati da `url`), BSD-3-Clause (`subtle`), ISC (`rustls-webpki`, `untrusted`, `libloading`), MIT OR BSD-3-Clause (`if-addrs`), Zlib OR Apache-2.0 OR MIT (`dispatch2`) e Unlicense OR MIT (`memchr`). Sono tutte licenze permissive, compatibili con la licenza MIT del progetto.
 
 Il provider AirPlay (`cast-airplay`) usa solo la libreria standard e `ring` per l'identificativo di sessione; segue l'API HTTP pubblica di AirPlay per i video da URL.

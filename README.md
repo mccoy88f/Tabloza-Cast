@@ -90,4 +90,4 @@ Google Cast, Chromecast and Android TV are trademarks of Google LLC. AirPlay and
 
 ## Licence
 
-MIT is proposed for the project; the copyright holder is still to be confirmed (see [STATUS](docs/STATUS.md)). The npm package is marked `UNLICENSED` until then.
+[MIT](LICENSE) © 2026 Antonello Migliorelli. Dependencies keep their own licences (all permissive: MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0, Zlib, Unlicense), listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).
